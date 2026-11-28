@@ -12,7 +12,7 @@ export interface StandardCommandOptions {
   readonly allowEval?: boolean;
 }
 
-/** Registers the built-in commands: `ping`, `describe`, `reload`, `navigate` and, when allowed, `eval`. */
+/** Registers the built-in commands: `ping`, `describe`, `recent`, `reload`, `navigate` and, when allowed, `eval`. */
 export function registerStandardCommands(
   device: RemoteDevice,
   options: StandardCommandOptions = {},
@@ -20,6 +20,8 @@ export function registerStandardCommands(
   device.handle('ping', () => 'pong');
 
   device.handle('describe', () => device.announce());
+
+  device.handle('recent', () => device.recentEvents());
 
   device.handle('reload', () => {
     setTimeout(() => {

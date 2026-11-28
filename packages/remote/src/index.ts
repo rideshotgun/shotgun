@@ -1,5 +1,5 @@
 export { RemoteDevice } from './device.js';
-export type { CommandHandler, RemoteDeviceOptions } from './device.js';
+export type { CommandHandler, RecordedEvent, RemoteDeviceOptions } from './device.js';
 export { RemoteController, RemoteCommandError } from './controller.js';
 export type { DeviceMessageListener, RemoteControllerOptions } from './controller.js';
 export { registerStandardCommands } from './commands.js';

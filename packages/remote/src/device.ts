@@ -22,6 +22,16 @@ export interface RemoteDeviceOptions {
   readonly captureConsole?: boolean;
 }
 
+/** An event the device emitted, kept so a controller that missed it can ask again. */
+export interface RecordedEvent {
+  readonly at: string;
+  readonly name: string;
+  readonly payload: JsonValue;
+}
+
+/** How many past events a device remembers. */
+const RECENT_EVENTS = 100;
+
 /** The side that runs in the page being debugged: reports what happens and executes commands. */
 export class RemoteDevice {
   public readonly code: string;
@@ -32,6 +42,7 @@ export class RemoteDevice {
   private readonly capture: ConsoleCapture | undefined;
   private subscription: Subscription | undefined;
   private started = false;
+  private recent: RecordedEvent[] = [];
   private listening: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: RemoteDeviceOptions) {
@@ -94,7 +105,18 @@ export class RemoteDevice {
 
   /** Reports application data to the controller. */
   public emit(name: string, payload: unknown): void {
-    this.send({ ...this.envelope(), kind: 'event', data: { name, payload: toJsonValue(payload) } });
+    const envelope = this.envelope();
+    const data = { name, payload: toJsonValue(payload) };
+    this.recent = [...this.recent.slice(1 - RECENT_EVENTS), { at: envelope.at, ...data }];
+    this.send({ ...envelope, kind: 'event', data });
+  }
+
+  /**
+   * The last events this device emitted, oldest first. Events are sent once and not stored by the
+   * relay, so this is how a controller catches up on what happened while it was not listening.
+   */
+  public recentEvents(): readonly RecordedEvent[] {
+    return this.recent;
   }
 
   private receive(body: string): void {

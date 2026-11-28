@@ -6,6 +6,7 @@ import { RemoteDevice } from './device.js';
 import type { DeviceMessage, EventMessage } from './protocol.js';
 import { MqttTransport } from './mqtt-transport.js';
 import { normalizeSessionCode, openSession } from './session.js';
+import { PingWatch } from './ping-watch.js';
 import { FakeBroker } from './testing/fake-broker.js';
 import { FakeRelay } from './testing/fake-relay.js';
 import { MemoryTransport } from './testing/memory-transport.js';
@@ -115,7 +116,7 @@ describe('device and controller', () => {
     });
     expect(received[0]).toMatchObject({
       kind: 'hello',
-      data: { label: 'build-1', commands: ['ping', 'describe', 'reload', 'navigate'] },
+      data: { label: 'build-1', commands: ['ping', 'describe', 'recent', 'reload', 'navigate'] },
     });
   });
 
@@ -123,6 +124,18 @@ describe('device and controller', () => {
     registerStandardCommands(device);
     device.start();
     await expect(controller.command('ping')).resolves.toBe('pong');
+  });
+
+  it('replays events to a controller that was not listening when they happened', async () => {
+    registerStandardCommands(device);
+    device.emit('drive-state', 'driving');
+    device.emit('drive-state', 'parked');
+    device.start();
+    const recent = await controller.command('recent');
+    expect(recent).toMatchObject([
+      { name: 'drive-state', payload: 'driving' },
+      { name: 'drive-state', payload: 'parked' },
+    ]);
   });
 
   it('runs eval only when it was allowed', async () => {
@@ -308,6 +321,35 @@ describe('NtfyTransport', () => {
   });
 });
 
+describe('PingWatch', () => {
+  it('keeps a connection whose pings are answered', () => {
+    const watch = new PingWatch(0);
+    expect(watch.check(15_000, true)).toBe('ping');
+    watch.heard(15_040);
+    expect(watch.check(30_000, true)).toBe('ping');
+  });
+
+  it('gives up when a ping went unanswered until the next check', () => {
+    const watch = new PingWatch(0);
+    expect(watch.check(15_000, true)).toBe('ping');
+    expect(watch.check(30_000, true)).toBe('dead');
+  });
+
+  it('does not mistake a late timer for a dead connection', () => {
+    // A background tab: checks arrive a minute apart, but every ping was answered at once.
+    const watch = new PingWatch(0);
+    expect(watch.check(60_000, true)).toBe('ping');
+    watch.heard(60_050);
+    expect(watch.check(120_000, true)).toBe('ping');
+    watch.heard(120_050);
+    expect(watch.check(180_000, true)).toBe('ping');
+  });
+
+  it('gives up on a connection that was never accepted', () => {
+    expect(new PingWatch(0).check(15_000, false)).toBe('dead');
+  });
+});
+
 describe('MqttTransport', () => {
   let broker: FakeBroker;
   let url: string;
@@ -388,7 +430,7 @@ describe('MqttTransport', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     await expect(controller.command('eval', '"b".repeat(9000).length')).resolves.toBe(9000);
     await expect(controller.command('describe')).resolves.toMatchObject({
-      commands: ['ping', 'describe', 'reload', 'navigate', 'eval'],
+      commands: ['ping', 'describe', 'recent', 'reload', 'navigate', 'eval'],
     });
     device.stop();
     controller.stop();

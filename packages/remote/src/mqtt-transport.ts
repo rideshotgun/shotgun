@@ -7,6 +7,7 @@ import {
   publishPacket,
   subscribePacket,
 } from './mqtt-packets.js';
+import { PingWatch } from './ping-watch.js';
 import type { MessageListener, RelayTransport, Subscription } from './transport.js';
 
 /** A free public broker: no account and no quota, but shared with everyone, so sessions encrypt. */
@@ -14,8 +15,6 @@ export const PUBLIC_BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
 
 const KEEP_ALIVE_SECONDS = 60;
 const PING_INTERVAL_MS = 15_000;
-/** Silence for this many ping intervals means the connection is dead, whatever the socket claims. */
-const SILENT_INTERVALS = 2;
 const RECONNECT_DELAY_MS = 2000;
 const CONNECT_TIMEOUT_MS = 10_000;
 
@@ -35,7 +34,6 @@ export class MqttTransport implements RelayTransport {
   private nextPacketId = 1;
   private pingTimer: ReturnType<typeof setInterval> | undefined;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-  private lastHeardAt = 0;
   private readonly pingIntervalMs: number;
   private readonly reconnectDelayMs: number;
 
@@ -79,6 +77,7 @@ export class MqttTransport implements RelayTransport {
     }
     const socket = new WebSocket(this.url, 'mqtt');
     const reader = new PacketReader();
+    const watch = new PingWatch(Date.now());
     socket.binaryType = 'arraybuffer';
     socket.addEventListener('open', () => {
       socket.send(connectPacket(this.clientId, KEEP_ALIVE_SECONDS));
@@ -87,7 +86,7 @@ export class MqttTransport implements RelayTransport {
       if (!(event.data instanceof ArrayBuffer)) {
         return;
       }
-      this.lastHeardAt = Date.now();
+      watch.heard(Date.now());
       for (const packet of reader.push(new Uint8Array(event.data))) {
         this.handle(packet.type, packet.body);
       }
@@ -98,26 +97,23 @@ export class MqttTransport implements RelayTransport {
       }
     });
     this.socket = socket;
-    this.lastHeardAt = Date.now();
     this.pingTimer = setInterval(() => {
-      this.checkAlive(socket);
+      this.checkAlive(socket, watch);
     }, this.pingIntervalMs);
   }
 
   /**
    * A connection that dies on a mobile network often never closes: the socket stays "open" and just
-   * goes quiet. So every interval we ping, and if the broker has said nothing for a while we give up
-   * on the socket ourselves. This also covers a connection attempt that never completes.
+   * goes quiet. So every interval we ping, and if the previous ping was never answered we give up on
+   * the socket ourselves. This also covers a connection attempt that never completes.
    */
-  private checkAlive(socket: WebSocket): void {
-    if (Date.now() - this.lastHeardAt > this.pingIntervalMs * SILENT_INTERVALS) {
+  private checkAlive(socket: WebSocket, watch: PingWatch): void {
+    if (watch.check(Date.now(), this.connected) === 'dead') {
       this.dropped();
       socket.close();
       return;
     }
-    if (this.connected) {
-      socket.send(pingPacket());
-    }
+    socket.send(pingPacket());
   }
 
   private handle(type: number, body: Uint8Array): void {

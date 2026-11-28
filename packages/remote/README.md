@@ -46,6 +46,15 @@ controller.start();
 await controller.command('eval', 'navigator.userAgent');
 ```
 
+## Missed events
+
+Events are sent once and the relay does not store them, so a controller that was offline when something
+happened never hears about it. The device keeps its last 100 events for that case:
+
+```ts
+await controller.command('recent'); // [{ at, name, payload }, …] oldest first
+```
+
 ## Security
 
 The session code is the only secret, and it never leaves the two ends. Anyone who has it can read what the
