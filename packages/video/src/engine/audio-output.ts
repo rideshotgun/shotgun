@@ -31,6 +31,7 @@ export class AudioOutput implements MediaClock {
   private readonly playing = new Set<AudioBufferSourceNode>();
   private started = false;
   private unlocked = false;
+  private contextChange: Promise<void> = Promise.resolve();
   private closed = false;
   /** Media time `anchorMediaUs` plays at context time `anchorContextS`. */
   private anchorMediaUs = 0;
@@ -61,7 +62,7 @@ export class AudioOutput implements MediaClock {
     });
     this.decoder.configure(this.config);
     this.buffer = new SampleBuffer(reader, FETCH_LOW_WATER, onError);
-    void this.context.suspend();
+    this.syncContext();
   }
 
   /** Whether this browser can decode the track at all. */
@@ -126,9 +127,7 @@ export class AudioOutput implements MediaClock {
       );
     }
     this.unlocked = true;
-    if (!this.started) {
-      await this.context.suspend();
-    }
+    this.syncContext();
   }
 
   public start(): void {
@@ -136,7 +135,7 @@ export class AudioOutput implements MediaClock {
       return;
     }
     this.started = true;
-    void this.context.resume();
+    this.syncContext();
   }
 
   public stop(): void {
@@ -145,7 +144,7 @@ export class AudioOutput implements MediaClock {
     }
     this.stoppedAtUs = this.timeUs;
     this.started = false;
-    void this.context.suspend();
+    this.syncContext();
   }
 
   /** Starts over at `timeUs`. The media must already have been moved there. */
@@ -205,6 +204,24 @@ export class AudioOutput implements MediaClock {
       this.decoder.close();
     }
     void this.context.close();
+  }
+
+  /**
+   * Makes the audio context run exactly when the clock is meant to. Resume and suspend take a moment
+   * each, so they are done one after another and each looks at what is wanted at that moment; a quick
+   * stop-then-start can never end with the two the wrong way round.
+   */
+  private syncContext(): void {
+    this.contextChange = this.contextChange.then(async () => {
+      if (this.closed) {
+        return;
+      }
+      try {
+        await (this.started ? this.context.resume() : this.context.suspend());
+      } catch {
+        // The context was closed underneath us.
+      }
+    });
   }
 
   /** Everything the track has was decoded and queued. */

@@ -277,8 +277,11 @@ export class WebCodecsEngine implements PlaybackEngine {
     if (this.failure) {
       return;
     }
-    if (this.clock.running && nowMs - this.lastTickMs > MAX_PAINT_GAP_MS) {
-      this.resumeAfterGap();
+    if (this.timer.running && nowMs - this.lastTickMs > MAX_PAINT_GAP_MS) {
+      // The page was hidden and nothing was drawn for a while. A timer would have raced ahead, so
+      // it picks up from the last picture shown. Sound keeps its own time and simply carried on;
+      // the picture catches up with it by dropping what is late.
+      this.timer.seek(this.lastClockUs);
     }
     this.lastTickMs = nowMs;
     this.feedDecoder();
@@ -295,15 +298,6 @@ export class WebCodecsEngine implements PlaybackEngine {
       this.events.emit('timeupdate');
     }
   };
-
-  /** The page was hidden and nothing was drawn for a while: pick up from the last picture shown. */
-  private resumeAfterGap(): void {
-    if (this.clock === this.timer) {
-      this.timer.seek(this.lastClockUs);
-    } else {
-      this.seek(this.lastClockUs / MICROSECONDS);
-    }
-  }
 
   /** Keeps compressed frames flowing: network → buffer → decoder, never more than needed. */
   private feedDecoder(): void {

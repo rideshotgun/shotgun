@@ -177,7 +177,8 @@ describe('DashMedia', () => {
       sampleRate: 44100,
       channels: 1,
     });
-    expect(requested.sort()).toEqual(['0-0.m4s', '1-0.m4s', 'manifest.mpd']);
+    // The first media segment of each track is asked for along with its setup segment.
+    expect(requested.sort()).toEqual(['0-0.m4s', '0-1.m4s', '1-0.m4s', '1-1.m4s', 'manifest.mpd']);
 
     const first = await media.video.read();
     const second = await media.video.read();
@@ -217,6 +218,7 @@ describe('DashMedia', () => {
     const video = await media.video.read();
     const audio = await media.audio?.read();
     expect(requested.slice(-2).sort()).toEqual(['0-2.m4s', '1-2.m4s']);
+    expect(requested.filter((name) => name === '0-1.m4s')).toHaveLength(1);
     expect(video[0]?.timestampUs).toBe(1_000_000);
     expect(audio?.[0]?.timestampUs).toBeGreaterThan(900_000);
     expect(audio?.[0]?.timestampUs).toBeLessThan(1_000_000);

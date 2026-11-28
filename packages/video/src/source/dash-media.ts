@@ -1,5 +1,6 @@
 import { fetchBytes } from '../bytes/fetch-bytes.js';
 import type { BytesFetcher } from '../bytes/fetch-bytes.js';
+import { Prefetcher } from '../bytes/prefetcher.js';
 import { parseManifest, segmentUrl } from '../dash/manifest.js';
 import type { DashRepresentation } from '../dash/manifest.js';
 import { VideoError } from '../errors.js';
@@ -58,10 +59,20 @@ export class DashMedia implements Media {
     public readonly audio: DashTrack<AudioFormat> | undefined,
   ) {}
 
-  public static async open(url: string, fetcher: BytesFetcher = fetchBytes): Promise<DashMedia> {
-    const manifest = parseManifest(new TextDecoder().decode(await fetcher(url)), url);
+  public static async open(url: string, source: BytesFetcher = fetchBytes): Promise<DashMedia> {
+    const manifest = parseManifest(new TextDecoder().decode(await source(url)), url);
     if (!manifest.video) {
       throw new VideoError('unsupported', 'DASH manifest has no video this player can use');
+    }
+    // The first media segments are asked for together with the setup segments. Playback needs them
+    // straight away anyway, and servers that convert on demand may hold a track's setup segment
+    // back until that track's media has been requested.
+    const prefetcher = new Prefetcher(source);
+    const fetcher = prefetcher.fetch;
+    for (const representation of [manifest.video, manifest.audio]) {
+      if (representation) {
+        prefetcher.prefetch(segmentUrl(representation, representation.startNumber));
+      }
     }
     const [videoInit, audioInit] = await Promise.all([
       fetcher(manifest.video.initUrl),
