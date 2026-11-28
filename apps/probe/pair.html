@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shotgun: send your token</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Send your token</h1>
+      <p>
+        Paste your Real-Debrid API token. It is encrypted on this phone and sent only to the screen
+        you scanned the code from. It is not stored here.
+      </p>
+    </header>
+    <main>
+      <section>
+        <form id="form" class="controls stacked">
+          <input
+            id="token"
+            type="password"
+            autocomplete="off"
+            placeholder="Real-Debrid API token"
+            aria-label="Real-Debrid API token"
+          />
+          <button id="send" type="submit">Send</button>
+        </form>
+        <ol id="results" class="checks"></ol>
+        <pre id="summary"></pre>
+      </section>
+    </main>
+    <script type="module" src="/src/pair.ts"></script>
+  </body>
+</html>

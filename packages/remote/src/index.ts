@@ -16,6 +16,7 @@ export type {
 } from './transport.js';
 export {
   clearSessionCode,
+  generatePairingSecret,
   generateSessionCode,
   loadSessionCode,
   saveSessionCode,

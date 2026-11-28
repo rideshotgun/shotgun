@@ -4,6 +4,7 @@ import type { PlaybackStats } from '@rideshotgun/video';
 import { ShotgunVideoElement } from '@rideshotgun/video/define';
 import { resumeRemoteSession } from './remote/resume-session.js';
 import { DriveStateView } from './ui/drive-state-view.js';
+import { requireElement } from './ui/elements.js';
 
 const STATS_INTERVAL_MS = 500;
 const SKIP_TO_SECONDS = 8;
@@ -125,16 +126,6 @@ class VideoDemo {
 
 function round(value: number): number {
   return Math.round(value * 100) / 100;
-}
-
-type ElementType<Target extends HTMLElement> = new () => Target;
-
-function requireElement<Target extends HTMLElement>(id: string, type: ElementType<Target>): Target {
-  const element = document.getElementById(id);
-  if (!(element instanceof type)) {
-    throw new Error(`Missing #${id}`);
-  }
-  return element;
 }
 
 new VideoDemo().start().catch((error: unknown) => {

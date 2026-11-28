@@ -7,6 +7,7 @@ import type { DeviceMessage, EventMessage } from './protocol.js';
 import { MqttTransport } from './mqtt-transport.js';
 import { normalizeSessionCode, openSession } from './session.js';
 import { PingWatch } from './ping-watch.js';
+import { generatePairingSecret } from './session-code.js';
 import { FakeBroker } from './testing/fake-broker.js';
 import { FakeRelay } from './testing/fake-relay.js';
 import { MemoryTransport } from './testing/memory-transport.js';
@@ -55,6 +56,13 @@ describe('MessageCodec', () => {
 });
 
 describe('sessions', () => {
+  it('makes pairing secrets that are long, unambiguous and different every time', () => {
+    const first = generatePairingSecret();
+    const second = generatePairingSecret();
+    expect(first).toMatch(/^[A-HJKMNP-Z2-9]{26}$/);
+    expect(second).not.toBe(first);
+  });
+
   it('accepts a code however it was typed', async () => {
     expect(normalizeSessionCode('abcd 2345')).toBe(CODE);
     const typed = await openSession('abcd-2345', new MemoryTransport());

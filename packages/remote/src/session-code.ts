@@ -13,6 +13,25 @@ export function generateSessionCode(): string {
   return code;
 }
 
+const PAIRING_SECRET_LENGTH = 26;
+
+/**
+ * A code for sessions nobody types: it travels in a link or a QR code, so it can be long enough
+ * (about 128 bits) that it cannot be guessed, even by someone recording everything on the relay.
+ */
+export function generatePairingSecret(): string {
+  let secret = '';
+  while (secret.length < PAIRING_SECRET_LENGTH) {
+    for (const value of crypto.getRandomValues(new Uint8Array(PAIRING_SECRET_LENGTH))) {
+      // Skip the few values that would make some letters likelier than others.
+      if (value < 248 && secret.length < PAIRING_SECRET_LENGTH) {
+        secret += CODE_ALPHABET.charAt(value % CODE_ALPHABET.length);
+      }
+    }
+  }
+  return secret;
+}
+
 export function loadSessionCode(): string | undefined {
   try {
     return localStorage.getItem(STORAGE_KEY) ?? undefined;

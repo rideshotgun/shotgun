@@ -18,6 +18,7 @@
   "dependencies": {
     "@rideshotgun/remote": "workspace:*",
     "@rideshotgun/tesla": "workspace:*",
-    "@rideshotgun/video": "workspace:*"
+    "@rideshotgun/video": "workspace:*",
+    "uqr": "^0.1.3"
   }
 }

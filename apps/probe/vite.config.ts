@@ -16,6 +16,7 @@ export default defineConfig({
         console: 'console.html',
         video: 'video.html',
         debrid: 'debrid.html',
+        pair: 'pair.html',
       },
     },
   },

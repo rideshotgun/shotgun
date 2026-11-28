@@ -18,28 +18,37 @@ interface Probe {
 
 type QualityLinks = Readonly<Record<string, string>>;
 
-/** Runs the checks one after another and writes each outcome to the page as it arrives. */
-class DebridCheck {
-  private readonly lines: string[] = [];
+/** One line of the report. `readable` is undefined for remarks that are not a check. */
+export interface CheckLine {
+  readonly text: string;
+  readonly readable: boolean | undefined;
+}
+
+export type CheckLineListener = (line: CheckLine) => void;
+
+/**
+ * Finds out which Real-Debrid links a web page may read from script: the API, a direct file link, and
+ * each streaming format down to the first piece of video. The token is used for the API calls and
+ * appears nowhere in the report.
+ */
+export class DebridCheck {
+  private readonly lines: CheckLine[] = [];
 
   constructor(
     private readonly token: string,
-    private readonly list: HTMLElement,
-    private readonly summary: HTMLElement,
+    private readonly onLine: CheckLineListener,
   ) {}
 
-  public async run(): Promise<void> {
-    this.list.replaceChildren();
-    this.summary.textContent = '';
+  /** Runs every check in turn and returns the whole report. */
+  public async run(): Promise<readonly CheckLine[]> {
     const downloads = await this.readDownloads();
     const download = downloads[0];
-    if (!download) {
-      return;
+    if (download) {
+      this.note(`Using your most recent file: ${download.filename}`);
+      this.record('Direct file link', await probe(download.download, true));
+      await this.checkStreaming(download);
     }
-    this.note(`Using your most recent file: ${download.filename}`);
-    this.record('Direct file link', await probe(download.download, true));
-    await this.checkStreaming(download);
-    this.summary.textContent = this.lines.join('\n');
+    return this.lines;
   }
 
   private async readDownloads(): Promise<readonly Download[]> {
@@ -96,20 +105,17 @@ class DebridCheck {
   }
 
   private record(label: string, result: Probe): void {
-    const line = `${result.readable ? 'READABLE' : 'BLOCKED '}  ${label}: ${result.detail}`;
-    this.lines.push(line);
-    const item = document.createElement('li');
-    item.className = result.readable ? 'pass' : 'fail';
-    item.textContent = line;
-    this.list.append(item);
+    const verdict = result.readable ? 'READABLE' : 'BLOCKED ';
+    this.add({ text: `${verdict}  ${label}: ${result.detail}`, readable: result.readable });
   }
 
   private note(text: string): void {
-    this.lines.push(text);
-    const item = document.createElement('li');
-    item.className = 'muted';
-    item.textContent = text;
-    this.list.append(item);
+    this.add({ text, readable: undefined });
+  }
+
+  private add(line: CheckLine): void {
+    this.lines.push(line);
+    this.onLine(line);
   }
 }
 
@@ -199,26 +205,3 @@ function isDownload(value: unknown): value is Download {
 function isQualityLinks(value: unknown): value is QualityLinks {
   return isRecord(value) && Object.values(value).every((link) => typeof link === 'string');
 }
-
-type ElementType<Target extends HTMLElement> = new () => Target;
-
-function requireElement<Target extends HTMLElement>(id: string, type: ElementType<Target>): Target {
-  const element = document.getElementById(id);
-  if (!(element instanceof type)) {
-    throw new Error(`Missing #${id}`);
-  }
-  return element;
-}
-
-const tokenInput = requireElement('token', HTMLInputElement);
-const results = requireElement('results', HTMLElement);
-const summary = requireElement('summary', HTMLElement);
-
-requireElement('form', HTMLFormElement).addEventListener('submit', (event) => {
-  event.preventDefault();
-  const token = tokenInput.value.trim();
-  if (token === '') {
-    return;
-  }
-  void new DebridCheck(token, results, summary).run();
-});

@@ -11,26 +11,40 @@
     <header>
       <h1>Debrid check</h1>
       <p>
-        Finds out which Real-Debrid links a web page is allowed to read. Your token goes from this
-        page straight to Real-Debrid and nowhere else. It is not stored.
+        Finds out which Real-Debrid links this browser is allowed to read. Your token is used for
+        the check and is not stored.
       </p>
     </header>
     <main>
       <section>
-        <form id="form" class="controls">
-          <input
-            id="token"
-            type="password"
-            autocomplete="off"
-            placeholder="Real-Debrid API token"
-            aria-label="Real-Debrid API token"
-          />
-          <button type="submit">Check</button>
-        </form>
+        <div class="pairing">
+          <div
+            id="qr"
+            class="qr"
+            role="img"
+            aria-label="QR code to enter your token on a phone"
+          ></div>
+          <div>
+            <h2>Scan with your phone</h2>
+            <p>Enter your token on the phone and it is sent to this screen, encrypted.</p>
+            <p class="muted">Or type it here:</p>
+            <form id="form" class="controls">
+              <input
+                id="token"
+                type="password"
+                autocomplete="off"
+                placeholder="Real-Debrid API token"
+                aria-label="Real-Debrid API token"
+              />
+              <button type="submit">Check</button>
+            </form>
+          </div>
+        </div>
         <ol id="results" class="checks"></ol>
         <pre id="summary"></pre>
+        <p><a href="./">Back to the probe</a></p>
       </section>
     </main>
-    <script type="module" src="/src/debrid-check.ts"></script>
+    <script type="module" src="/src/debrid-page.ts"></script>
   </body>
 </html>

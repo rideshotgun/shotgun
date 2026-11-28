@@ -229,3 +229,32 @@ a {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+.pairing {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.qr {
+  width: 280px;
+  flex: none;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.controls.stacked {
+  flex-direction: column;
+}
+
+.controls.stacked input {
+  flex: none;
+}
