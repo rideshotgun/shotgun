@@ -10,6 +10,8 @@ const PINGRESP = Uint8Array.of(0xd0, 0x00);
 export class FakeBroker {
   private readonly server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   private readonly subscriptions = new Map<WebSocket, Set<string>>();
+  private readonly stalled = new WeakSet<WebSocket>();
+  private accepted = 0;
 
   constructor() {
     this.server.on('connection', (socket) => {
@@ -44,10 +46,29 @@ export class FakeBroker {
     this.subscriptions.clear();
   }
 
+  /** How many connections have been made in total. */
+  public get connectionCount(): number {
+    return this.accepted;
+  }
+
+  /**
+   * Leaves current connections open but stops answering them, the way a mobile network does when it
+   * silently loses a connection. New connections work normally.
+   */
+  public stallConnections(): void {
+    for (const socket of this.subscriptions.keys()) {
+      this.stalled.add(socket);
+    }
+  }
+
   private accept(socket: WebSocket): void {
     const reader = new PacketReader();
+    this.accepted += 1;
     this.subscriptions.set(socket, new Set());
     socket.on('message', (data: Buffer) => {
+      if (this.stalled.has(socket)) {
+        return;
+      }
       for (const packet of reader.push(new Uint8Array(data))) {
         this.handle(socket, packet.type, packet.body, new Uint8Array(data));
       }
@@ -72,7 +93,7 @@ export class FakeBroker {
       case PacketType.Publish: {
         const { topic } = parsePublish(body);
         for (const [subscriber, topics] of this.subscriptions) {
-          if (topics.has(topic)) {
+          if (topics.has(topic) && !this.stalled.has(subscriber)) {
             subscriber.send(raw);
           }
         }

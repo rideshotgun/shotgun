@@ -356,6 +356,24 @@ describe('MqttTransport', () => {
     subscription.close();
   });
 
+  it('notices a connection that went silent without closing, and reconnects', async () => {
+    const transport = new MqttTransport(url, { pingIntervalMs: 50, reconnectDelayMs: 50 });
+    const received: string[] = [];
+    const subscription = transport.subscribe('topic', (body) => received.push(body));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(broker.connectionCount).toBe(1);
+    broker.stallConnections();
+    await vi.waitFor(
+      async () => {
+        expect(broker.connectionCount).toBe(2);
+        await transport.publish('topic', 'back');
+        expect(received).toContain('back');
+      },
+      { timeout: 4000, interval: 100 },
+    );
+    subscription.close();
+  });
+
   it('runs an encrypted device and controller session through a broker', async () => {
     const device = new RemoteDevice({
       code: CODE,

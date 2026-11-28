@@ -6,6 +6,7 @@ export { registerStandardCommands } from './commands.js';
 export type { StandardCommandOptions } from './commands.js';
 export { createTransport } from './create-transport.js';
 export { MqttTransport, PUBLIC_BROKER_URL } from './mqtt-transport.js';
+export type { MqttTransportOptions } from './mqtt-transport.js';
 export { NtfyTransport, RelayBusyError } from './transport.js';
 export type {
   MessageListener,
