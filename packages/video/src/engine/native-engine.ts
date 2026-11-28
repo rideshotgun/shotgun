@@ -88,6 +88,11 @@ export class NativeEngine implements PlaybackEngine {
       : undefined;
   }
 
+  public takeCadence(): undefined {
+    // The browser draws these frames itself and does not say when.
+    return undefined;
+  }
+
   public get stats(): PlaybackStats {
     const quality = this.view.getVideoPlaybackQuality();
     return {

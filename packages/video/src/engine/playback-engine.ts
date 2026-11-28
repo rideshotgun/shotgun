@@ -1,4 +1,5 @@
 import type { VideoError } from '../errors.js';
+import type { CadenceReport } from './cadence-meter.js';
 
 /** The same names the native `<video>` element uses, so the two are interchangeable. */
 export type EngineEventName =
@@ -60,6 +61,11 @@ export interface PlaybackEngine {
   seek(seconds: number): void;
   /** Calls `listener` for every event. Returns a function that removes it again. */
   subscribe(listener: EngineListener): () => void;
+  /**
+   * How evenly playback ran since this was last called, measured from the inside. `undefined` from
+   * an engine that cannot see its own frames.
+   */
+  takeCadence(): CadenceReport | undefined;
   destroy(): void;
 }
 

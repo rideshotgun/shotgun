@@ -1,5 +1,6 @@
 import { toVideoError } from '../errors.js';
 import type { VideoError } from '../errors.js';
+import type { CadenceReport } from '../engine/cadence-meter.js';
 import { DEFAULT_ENGINES, openEngine } from '../engine/open-engine.js';
 import type { SkippedEngine } from '../engine/open-engine.js';
 import type {
@@ -123,6 +124,11 @@ export class ShotgunVideoElement extends HTMLElement {
 
   public get stats(): PlaybackStats | undefined {
     return this.engine?.stats;
+  }
+
+  /** How evenly playback ran since this was last called. See `CadenceReport`. */
+  public takeCadence(): CadenceReport | undefined {
+    return this.engine?.takeCadence();
   }
 
   public async play(): Promise<void> {

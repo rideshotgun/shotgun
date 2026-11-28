@@ -1,4 +1,5 @@
 import type { MediaClock } from '../clock/media-clock.js';
+import { SteadyTime } from '../clock/steady-time.js';
 import { toVideoError } from '../errors.js';
 import type { AudioFormat, TrackReader } from '../source/media.js';
 import { SampleBuffer } from './sample-buffer.js';
@@ -13,6 +14,16 @@ const MAX_DECODE_QUEUE = 16;
 /** A block this close to where the last one ended is joined to it exactly, so there is no click. */
 const JOIN_TOLERANCE_S = 0.02;
 const UNLOCK_TIMEOUT_MS = 1500;
+/** The first block is queued this far ahead when the clock starts, so the hardware has time to pick it up. */
+const START_LEAD_S = 0.06;
+/** A hardware position report further than this behind the context's own time is not believed. */
+const MAX_OUTPUT_LAG_S = 0.25;
+
+/** A decoded block of sound waiting for the clock to start. */
+interface WaitingBlock {
+  readonly block: AudioBuffer;
+  readonly timestampUs: number;
+}
 
 /**
  * Decodes the sound track and plays it through Web Audio, and in doing so keeps time for everything
@@ -21,6 +32,10 @@ const UNLOCK_TIMEOUT_MS = 1500;
  *
  * Pausing suspends the audio context, which freezes its clock and everything queued on it; resuming
  * carries on from the same sample.
+ *
+ * After a seek nothing is put on the hardware until the clock is started: decoded sound waits, and
+ * the moment of starting decides where on the hardware's timeline it goes. Whatever the audio
+ * context did in the meantime (browsers run it briefly to unlock it) cannot shift the sound.
  */
 export class AudioOutput implements MediaClock {
   private readonly context: AudioContext;
@@ -32,11 +47,14 @@ export class AudioOutput implements MediaClock {
   private started = false;
   private unlocked = false;
   private contextChange: Promise<void> = Promise.resolve();
-  private lastPositionS = 0;
+  private readonly steady = new SteadyTime();
   private closed = false;
-  /** Media time `anchorMediaUs` plays at context time `anchorContextS`. */
+  /** Media time `anchorMediaUs` plays at context time `anchorContextS`, once `anchored`. */
   private anchorMediaUs = 0;
   private anchorContextS = 0;
+  private anchored = false;
+  /** Sound decoded before the clock was started since the last seek. */
+  private waiting: WaitingBlock[] = [];
   /** Where the clock stood when it was last stopped. */
   private stoppedAtUs = 0;
   /** Where the block after the last queued one should start, in context time. */
@@ -93,7 +111,12 @@ export class AudioOutput implements MediaClock {
       return this.stoppedAtUs;
     }
     const elapsedS = this.hardwarePositionS() - this.anchorContextS;
-    return this.anchorMediaUs + elapsedS * MICROSECONDS;
+    if (elapsedS <= 0 || this.context.state !== 'running') {
+      // The first block has not reached the speakers yet, or the hardware is still waking up.
+      this.steady.reset();
+      return this.anchorMediaUs + Math.max(0, elapsedS) * MICROSECONDS;
+    }
+    return this.steady.sample(this.anchorMediaUs + elapsedS * MICROSECONDS, performance.now());
   }
 
   public get running(): boolean {
@@ -135,6 +158,9 @@ export class AudioOutput implements MediaClock {
     if (this.started) {
       return;
     }
+    if (!this.anchored) {
+      this.anchor();
+    }
     this.started = true;
     this.syncContext();
   }
@@ -145,6 +171,7 @@ export class AudioOutput implements MediaClock {
     }
     this.stoppedAtUs = this.timeUs;
     this.started = false;
+    this.steady.reset();
     this.syncContext();
   }
 
@@ -160,8 +187,9 @@ export class AudioOutput implements MediaClock {
       this.decoder.reset();
       this.decoder.configure(this.config);
     }
-    this.anchorMediaUs = timeUs;
-    this.anchorContextS = this.context.currentTime;
+    this.anchored = false;
+    this.waiting = [];
+    this.steady.reset();
     this.stoppedAtUs = timeUs;
     this.nextStartS = undefined;
     this.submittedUntilUs = timeUs;
@@ -200,6 +228,7 @@ export class AudioOutput implements MediaClock {
   public destroy(): void {
     this.closed = true;
     this.playing.clear();
+    this.waiting = [];
     this.buffer.reset();
     if (this.decoder.state !== 'closed') {
       this.decoder.close();
@@ -208,26 +237,39 @@ export class AudioOutput implements MediaClock {
   }
 
   /**
+   * Fixes where on the hardware's timeline the current position plays, and queues the sound that
+   * was decoded while waiting for this.
+   */
+  private anchor(): void {
+    this.anchorMediaUs = this.stoppedAtUs;
+    this.anchorContextS = this.context.currentTime + START_LEAD_S;
+    this.anchored = true;
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const { block, timestampUs } of waiting) {
+      this.schedule(block, timestampUs);
+    }
+  }
+
+  /**
    * Where the audio hardware is on the context's timeline at this instant.
    *
-   * The context's own `currentTime` only moves in steps, one block of audio at a time, which is far
-   * too coarse to place video frames by: they would bunch up and the picture would stutter. The
-   * browser also reports which sample was leaving the speakers at a known moment, so the position
-   * in between is that sample plus the time since. This also puts the picture in step with what is
-   * actually heard, not with what has merely been handed to the hardware.
+   * The context's own `currentTime` says what has been handed to the hardware, which runs ahead of
+   * what is heard. The browser also reports which sample was leaving the speakers at a known moment;
+   * that sample plus the time since is what is being heard now, so the picture is placed by that.
+   * Reports that make no sense (stale after a pause, or far from the context's time) are ignored.
    */
   private hardwarePositionS(): number {
-    let position = this.context.currentTime;
-    if (this.context.state === 'running') {
-      const { contextTime, performanceTime } = this.context.getOutputTimestamp();
-      if (contextTime !== undefined && performanceTime !== undefined && performanceTime > 0) {
-        const sinceReportS = (performance.now() - performanceTime) / 1000;
-        position = Math.min(position, contextTime + sinceReportS);
-      }
+    const handedOverS = this.context.currentTime;
+    if (this.context.state !== 'running') {
+      return handedOverS;
     }
-    // Reports can wobble by a fraction of a millisecond; time must never run backwards.
-    this.lastPositionS = Math.max(this.lastPositionS, position);
-    return this.lastPositionS;
+    const { contextTime, performanceTime } = this.context.getOutputTimestamp();
+    if (contextTime === undefined || performanceTime === undefined || performanceTime <= 0) {
+      return handedOverS;
+    }
+    const heardS = contextTime + (performance.now() - performanceTime) / 1000;
+    return heardS > handedOverS || heardS < handedOverS - MAX_OUTPUT_LAG_S ? handedOverS : heardS;
   }
 
   /**
@@ -253,7 +295,7 @@ export class AudioOutput implements MediaClock {
     return this.buffer.exhausted && this.decoder.decodeQueueSize === 0;
   }
 
-  /** Puts one decoded block on the hardware queue at the moment its timestamp says. */
+  /** Takes one decoded block: onto the hardware if the clock has been started, else to wait. */
   private queue(data: AudioData): void {
     const durationS = data.numberOfFrames / data.sampleRate;
     const endUs = data.timestamp + durationS * MICROSECONDS;
@@ -269,17 +311,26 @@ export class AudioOutput implements MediaClock {
     for (let channel = 0; channel < data.numberOfChannels; channel++) {
       data.copyTo(block.getChannelData(channel), { planeIndex: channel, format: 'f32-planar' });
     }
+    const timestampUs = data.timestamp;
     data.close();
+    this.queuedUntilUs = Math.max(this.queuedUntilUs, endUs);
+    if (this.anchored) {
+      this.schedule(block, timestampUs);
+    } else {
+      this.waiting.push({ block, timestampUs });
+    }
+  }
 
-    let startS = this.anchorContextS + (data.timestamp - this.anchorMediaUs) / MICROSECONDS;
+  /** Puts one block on the hardware queue at the moment its timestamp says. */
+  private schedule(block: AudioBuffer, timestampUs: number): void {
+    let startS = this.anchorContextS + (timestampUs - this.anchorMediaUs) / MICROSECONDS;
     if (this.nextStartS !== undefined && Math.abs(startS - this.nextStartS) < JOIN_TOLERANCE_S) {
       startS = this.nextStartS;
     }
-    this.nextStartS = startS + durationS;
-    this.queuedUntilUs = Math.max(this.queuedUntilUs, endUs);
+    this.nextStartS = startS + block.duration;
 
     const nowS = this.context.currentTime;
-    if (startS + durationS <= nowS) {
+    if (startS + block.duration <= nowS) {
       // Too late to be heard.
       return;
     }

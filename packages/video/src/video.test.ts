@@ -5,6 +5,8 @@ import { MemoryByteSource } from './bytes/memory-byte-source.js';
 import { parseManifest, segmentUrl } from './dash/manifest.js';
 import { DashMedia } from './source/dash-media.js';
 import { WallClock } from './clock/media-clock.js';
+import { SteadyTime } from './clock/steady-time.js';
+import { CadenceMeter } from './engine/cadence-meter.js';
 import { FrameQueue } from './engine/frame-queue.js';
 import type { TimedFrame } from './engine/frame-queue.js';
 import { VideoError } from './errors.js';
@@ -267,6 +269,77 @@ class FakeFrame implements TimedFrame {
     this.closed = true;
   }
 }
+
+describe('SteadyTime', () => {
+  it('flows evenly through readings that arrive in steps', () => {
+    const steady = new SteadyTime();
+    // The source only moves every 21 ms, in jumps of 21 ms; it is read every 8 ms.
+    const steps: number[] = [];
+    let last = steady.sample(0, 0);
+    for (let nowMs = 8; nowMs <= 2000; nowMs += 8) {
+      const measuredUs = Math.floor(nowMs / 21) * 21_000;
+      const value = steady.sample(measuredUs, nowMs);
+      steps.push(value - last);
+      last = value;
+    }
+    expect(Math.min(...steps)).toBeGreaterThan(6_000);
+    expect(Math.max(...steps)).toBeLessThan(10_000);
+    // Still the source's own time in the long run: within a step of it.
+    expect(Math.abs(last - 2_000_000)).toBeLessThan(21_000);
+  });
+
+  it('follows a real jump at once, and starts afresh after a silence or a reset', () => {
+    const steady = new SteadyTime();
+    steady.sample(1_000_000, 0);
+    expect(steady.sample(5_000_000, 10)).toBe(5_000_000);
+    expect(steady.sample(5_400_000, 1000)).toBe(5_400_000);
+    steady.reset();
+    expect(steady.sample(5_450_000, 1010)).toBe(5_450_000);
+  });
+});
+
+describe('CadenceMeter', () => {
+  it('sums up frame gaps, clock steps and speed, then starts a new stretch', () => {
+    const meter = new CadenceMeter();
+    for (let turn = 0; turn <= 60; turn++) {
+      const nowMs = turn * 10;
+      meter.turn(nowMs, nowMs * 1000, true);
+      if (turn % 4 === 0) {
+        meter.painted(nowMs);
+      }
+    }
+    // One frame comes late.
+    meter.turn(690, 690_000, true);
+    meter.painted(690);
+    const report = meter.take(700, { dropped: 3, stalls: 1 });
+    expect(report.frames).toBe(17);
+    expect(report.frameGapMs).toEqual({ median: 40, p95: 90, max: 90 });
+    expect(report.drawTurnMs.median).toBe(10);
+    expect(report.clockSpeed).toBe(1);
+    expect(report.clockBackSteps).toBe(0);
+    expect(report.dropped).toBe(3);
+    expect(report.stalls).toBe(1);
+
+    const next = meter.take(800, { dropped: 5, stalls: 1 });
+    expect(next.frames).toBe(0);
+    expect(next.dropped).toBe(2);
+    expect(next.stalls).toBe(0);
+  });
+
+  it('leaves time the clock stood still out of the speed, and counts backward steps', () => {
+    const meter = new CadenceMeter();
+    meter.turn(0, 0, true);
+    meter.turn(10, 10_000, true);
+    meter.turn(20, 10_000, false);
+    meter.turn(500, 10_000, false);
+    meter.turn(510, 10_000, true);
+    meter.turn(520, 20_000, true);
+    meter.turn(530, 15_000, true);
+    const report = meter.take(530, { dropped: 0, stalls: 0 });
+    expect(report.clockBackSteps).toBe(1);
+    expect(report.clockSpeed).toBe(0.5);
+  });
+});
 
 describe('FrameQueue', () => {
   it('hands out the frame that is due and nothing early', () => {

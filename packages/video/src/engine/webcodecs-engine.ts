@@ -4,6 +4,8 @@ import { toVideoError, VideoError } from '../errors.js';
 import type { Media } from '../source/media.js';
 import { openMedia } from '../source/open-media.js';
 import { AudioOutput } from './audio-output.js';
+import { CadenceMeter } from './cadence-meter.js';
+import type { CadenceReport } from './cadence-meter.js';
 import { EngineEvents } from './engine-events.js';
 import { FrameQueue } from './frame-queue.js';
 import type { EngineListener, PlaybackEngine, PlaybackStats } from './playback-engine.js';
@@ -23,6 +25,12 @@ const STALL_AFTER_US = 150_000;
 const TIME_UPDATE_MS = 250;
 /** A gap this long between paints means the page was hidden: do not rush to catch up afterwards. */
 const MAX_PAINT_GAP_MS = 500;
+/** What a draw turn is assumed to last until a few have been timed: a 60 Hz screen. */
+const USUAL_TURN_MS = 1000 / 60;
+/** How much each new draw turn counts towards the running average of how long they last. */
+const TURN_WEIGHT = 0.1;
+/** A frame is never shown more than this early, however slowly the browser lets the page draw. */
+const MAX_EARLY_US = 17_000;
 
 /**
  * Plays media without a `<video>` element: fetches the compressed frames itself, decodes them with
@@ -36,6 +44,7 @@ export class WebCodecsEngine implements PlaybackEngine {
   private readonly events = new EngineEvents();
   private readonly frames = new FrameQueue<VideoFrame>();
   private readonly timer = new WallClock();
+  private readonly cadence = new CadenceMeter();
   private readonly context: CanvasRenderingContext2D;
   /** Whatever is keeping time right now: the sound, or the timer when muted or silent. */
   private clock: MediaClock = this.timer;
@@ -61,6 +70,8 @@ export class WebCodecsEngine implements PlaybackEngine {
   private paintedUntilUs = 0;
   private animationFrame: number | undefined;
   private lastTickMs = 0;
+  /** Running average of the time between draw turns. */
+  private turnMs = USUAL_TURN_MS;
   private lastClockUs = 0;
   private lastTimeUpdateMs = 0;
   private decodedCount = 0;
@@ -129,6 +140,13 @@ export class WebCodecsEngine implements PlaybackEngine {
       stalls: this.stallCount,
       sound: this.sound ? (this.clock === this.sound ? 'playing' : 'muted') : 'none',
     };
+  }
+
+  public takeCadence(): CadenceReport {
+    return this.cadence.take(performance.now(), {
+      dropped: this.frames.dropped,
+      stalls: this.stallCount,
+    });
   }
 
   public async load(): Promise<void> {
@@ -283,6 +301,10 @@ export class WebCodecsEngine implements PlaybackEngine {
       // the picture catches up with it by dropping what is late.
       this.timer.seek(this.lastClockUs);
     }
+    const sinceLastMs = nowMs - this.lastTickMs;
+    if (sinceLastMs > 0 && sinceLastMs < MAX_PAINT_GAP_MS) {
+      this.turnMs += (sinceLastMs - this.turnMs) * TURN_WEIGHT;
+    }
     this.lastTickMs = nowMs;
     this.feedDecoder();
     if (this.clock === this.sound) {
@@ -290,6 +312,7 @@ export class WebCodecsEngine implements PlaybackEngine {
     }
     const timeUs = this.clock.timeUs;
     this.lastClockUs = timeUs;
+    this.cadence.turn(performance.now(), timeUs, this.clock.running);
     this.paint(timeUs);
     this.runClock();
     this.finishIfDone(timeUs);
@@ -375,12 +398,21 @@ export class WebCodecsEngine implements PlaybackEngine {
     }
   }
 
+  /**
+   * Draws the frame that belongs on screen now. A frame due within half a draw turn is shown this
+   * turn: its moment is nearer to this turn than to the next. Without that, a film whose frames come
+   * at the same pace as the draw turns sits right on the edge, and the slightest wobble shows nothing
+   * one turn and skips a frame the next.
+   */
   private paint(timeUs: number): void {
-    const frame = this.frames.take(timeUs) ?? (this.needsPaint ? this.frames.shift() : undefined);
+    const earlyUs = this.clock.running ? Math.min((this.turnMs / 2) * 1000, MAX_EARLY_US) : 0;
+    const frame =
+      this.frames.take(timeUs + earlyUs) ?? (this.needsPaint ? this.frames.shift() : undefined);
     if (!frame) {
       return;
     }
     this.context.drawImage(frame, 0, 0, this.view.width, this.view.height);
+    this.cadence.painted(performance.now());
     this.paintedUntilUs = frame.timestamp + (frame.duration ?? 0);
     this.paintedCount += 1;
     frame.close();

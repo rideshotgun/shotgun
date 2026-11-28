@@ -11,6 +11,7 @@ export type {
   PlaybackEngine,
   PlaybackStats,
 } from './engine/playback-engine.js';
+export type { CadenceReport, Spread } from './engine/cadence-meter.js';
 export { VideoError } from './errors.js';
 export type { VideoErrorCode } from './errors.js';
 export type { ByteSource } from './bytes/byte-source.js';
