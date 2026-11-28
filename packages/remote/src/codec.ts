@@ -12,12 +12,17 @@ interface MessagePart {
   readonly chunk: string;
 }
 
-/** Turns messages into relay-sized text bodies and back, reassembling split ones. */
+/** Turns batches of messages into relay-sized text bodies and back, reassembling split ones. */
 export class MessageCodec {
   private readonly pending = new Map<string, (string | undefined)[]>();
 
-  public encode(message: RemoteMessage): string[] {
-    const text = toAscii(JSON.stringify(message));
+  /** Packs the messages into as few bodies as the relay's size limit allows. */
+  public encode(messages: readonly RemoteMessage[]): string[] {
+    const first = messages[0];
+    if (!first) {
+      return [];
+    }
+    const text = toAscii(JSON.stringify(messages));
     if (text.length <= MAX_BODY_CHARS) {
       return [text];
     }
@@ -26,25 +31,29 @@ export class MessageCodec {
       chunks.push(text.slice(offset, offset + MAX_BODY_CHARS));
     }
     return chunks.map((chunk, part) => {
-      const envelope: MessagePart = { id: message.id, part, parts: chunks.length, chunk };
+      const envelope: MessagePart = { id: first.id, part, parts: chunks.length, chunk };
       return JSON.stringify(envelope);
     });
   }
 
-  /** Returns the decoded message once it is complete, or `undefined` while parts are still missing. */
-  public decode(body: string): unknown {
+  /** Returns the messages a body completes: none while parts of a split batch are still missing. */
+  public decode(body: string): readonly unknown[] {
     const parsed = parseJson(body);
+    if (Array.isArray(parsed)) {
+      return parsed as unknown[];
+    }
     if (!isMessagePart(parsed)) {
-      return parsed;
+      return [];
     }
     const chunks = this.pending.get(parsed.id) ?? new Array<string | undefined>(parsed.parts);
     chunks[parsed.part] = parsed.chunk;
     if (chunks.includes(undefined)) {
       this.remember(parsed.id, chunks);
-      return undefined;
+      return [];
     }
     this.pending.delete(parsed.id);
-    return parseJson(chunks.join(''));
+    const complete = parseJson(chunks.join(''));
+    return Array.isArray(complete) ? (complete as unknown[]) : [];
   }
 
   private remember(id: string, chunks: (string | undefined)[]): void {

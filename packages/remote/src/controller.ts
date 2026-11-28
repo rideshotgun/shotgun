@@ -1,5 +1,6 @@
 import { MessageCodec } from './codec.js';
 import type { JsonValue } from './json.js';
+import { Outbox } from './outbox.js';
 import { createId, isDeviceMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { CommandMessage, DeviceMessage, ResultData } from './protocol.js';
 import { topicsFor } from './session-code.js';
@@ -34,11 +35,13 @@ export class RemoteController {
   private readonly codec = new MessageCodec();
   private readonly listeners = new Set<DeviceMessageListener>();
   private readonly pending = new Map<string, PendingCommand>();
+  private readonly outbox: Outbox;
   private subscription: Subscription | undefined;
 
   constructor(private readonly options: RemoteControllerOptions) {
     this.topics = topicsFor(options.code);
     this.transport = options.transport ?? new NtfyTransport();
+    this.outbox = new Outbox(this.transport, this.topics.down, this.codec);
   }
 
   public start(): void {
@@ -78,11 +81,8 @@ export class RemoteController {
       at: new Date().toISOString(),
       data: { name, args },
     };
-    const answer = this.waitFor(message.id, name, timeoutMs);
-    for (const body of this.codec.encode(message)) {
-      await this.transport.publish(this.topics.down, body);
-    }
-    const result = await answer;
+    this.outbox.push(message);
+    const result = await this.waitFor(message.id, name, timeoutMs);
     if (!result.ok) {
       throw new RemoteCommandError(result.error ?? `${name} failed`);
     }
@@ -106,15 +106,16 @@ export class RemoteController {
   }
 
   private receive(body: string): void {
-    const message = this.codec.decode(body);
-    if (!isDeviceMessage(message)) {
-      return;
-    }
-    if (message.kind === 'result') {
-      this.pending.get(message.data.replyTo)?.settle(message.data);
-    }
-    for (const listener of this.listeners) {
-      listener(message);
+    for (const message of this.codec.decode(body)) {
+      if (!isDeviceMessage(message)) {
+        continue;
+      }
+      if (message.kind === 'result') {
+        this.pending.get(message.data.replyTo)?.settle(message.data);
+      }
+      for (const listener of this.listeners) {
+        listener(message);
+      }
     }
   }
 }

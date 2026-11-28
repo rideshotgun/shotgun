@@ -4,7 +4,7 @@ export { RemoteController, RemoteCommandError } from './controller.js';
 export type { DeviceMessageListener, RemoteControllerOptions } from './controller.js';
 export { registerStandardCommands } from './commands.js';
 export type { StandardCommandOptions } from './commands.js';
-export { NtfyTransport } from './transport.js';
+export { NtfyTransport, RelayBusyError } from './transport.js';
 export type {
   MessageListener,
   RelayTransport,

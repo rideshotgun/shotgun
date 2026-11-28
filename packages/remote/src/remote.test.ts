@@ -22,28 +22,32 @@ function eventMessage(payload: string): EventMessage {
 }
 
 describe('MessageCodec', () => {
-  it('sends a small message as one body', () => {
+  it('sends a small batch as one body', () => {
     const codec = new MessageCodec();
-    const bodies = codec.encode(eventMessage('hi'));
+    const bodies = codec.encode([eventMessage('hi'), eventMessage('there')]);
     expect(bodies).toHaveLength(1);
-    expect(new MessageCodec().decode(bodies[0] ?? '')).toEqual(eventMessage('hi'));
+    expect(new MessageCodec().decode(bodies[0] ?? '')).toEqual([
+      eventMessage('hi'),
+      eventMessage('there'),
+    ]);
   });
 
   it('splits a large message into relay-sized ASCII parts and reassembles it', () => {
     const message = eventMessage('日本語 ✓ '.repeat(1500));
-    const bodies = new MessageCodec().encode(message);
+    const bodies = new MessageCodec().encode([message]);
     expect(bodies.length).toBeGreaterThan(1);
     for (const body of bodies) {
       expect(new TextEncoder().encode(body).length).toBeLessThan(4096);
     }
     const receiver = new MessageCodec();
     const decoded = bodies.map((body) => receiver.decode(body));
-    expect(decoded.slice(0, -1).every((value) => value === undefined)).toBe(true);
-    expect(decoded.at(-1)).toEqual(message);
+    expect(decoded.slice(0, -1).every((messages) => messages.length === 0)).toBe(true);
+    expect(decoded.at(-1)).toEqual([message]);
   });
 
   it('ignores bodies that are not JSON', () => {
-    expect(new MessageCodec().decode('not json')).toBeUndefined();
+    expect(new MessageCodec().decode('not json')).toEqual([]);
+    expect(new MessageCodec().decode('{"kind":"event"}')).toEqual([]);
   });
 });
 
@@ -126,6 +130,27 @@ describe('device and controller', () => {
     await expect(controller.command('ping', null, 30)).rejects.toThrow('No answer to ping');
   });
 
+  it('sends a burst of events as one relay request', async () => {
+    device.start();
+    for (let index = 0; index < 20; index++) {
+      device.emit('tick', index);
+    }
+    await vi.waitFor(() => {
+      expect(received.filter((message) => message.kind === 'event')).toHaveLength(20);
+    });
+    expect(transport.published).toHaveLength(1);
+  });
+
+  it('waits and retries when the relay is rate limiting, without losing messages', async () => {
+    transport.busyFor = 3;
+    device.start();
+    device.emit('important', 1);
+    await vi.waitFor(() => {
+      expect(received.map((message) => message.kind)).toEqual(['hello', 'event']);
+    });
+    expect(transport.busyFor).toBe(0);
+  });
+
   it('delivers application events', async () => {
     device.start();
     device.emit('sample', { fps: 60 });
@@ -140,13 +165,18 @@ describe('device and controller', () => {
   it('ignores commands that are not well-formed', async () => {
     device.handle('ping', () => 'pong');
     device.start();
-    await transport.publish(topicsFor(CODE).down, JSON.stringify({ kind: 'command', data: {} }));
+    await transport.publish(topicsFor(CODE).down, JSON.stringify([{ kind: 'command', data: {} }]));
     await transport.publish(topicsFor(CODE).down, 'garbage');
     await expect(controller.command('ping')).resolves.toBe('pong');
   });
 });
 
 describe('console capture', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   it('mirrors console output to the controller in batches', async () => {
     vi.useFakeTimers();
     const transport = new MemoryTransport();
@@ -155,12 +185,12 @@ describe('console capture', () => {
     const received: DeviceMessage[] = [];
     controller.onMessage((message) => received.push(message));
     controller.start();
-    const silenced = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     device.start();
 
     console.warn('low battery', { percent: 12 });
     console.warn(new RangeError('too far'));
-    await vi.advanceTimersByTimeAsync(2100);
+    await vi.advanceTimersByTimeAsync(3000);
 
     const logs = received.filter((message) => message.kind === 'log');
     expect(logs).toHaveLength(1);
@@ -170,8 +200,6 @@ describe('console capture', () => {
 
     device.stop();
     controller.stop();
-    silenced.mockRestore();
-    vi.useRealTimers();
   });
 });
 

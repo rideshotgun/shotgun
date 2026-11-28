@@ -17,6 +17,16 @@ export interface RelayTransport {
   subscribe(topic: string, listener: MessageListener, options?: SubscribeOptions): Subscription;
 }
 
+/** The relay is rate limiting this client. Try again after the wait it asked for. */
+export class RelayBusyError extends Error {
+  public override readonly name = 'RelayBusyError';
+
+  constructor(public readonly retryAfterMs: number | undefined) {
+    super('The relay is rate limiting requests');
+  }
+}
+
+const HTTP_TOO_MANY_REQUESTS = 429;
 const DEFAULT_RELAY_URL = 'https://ntfy.sh';
 const RECONNECT_DELAY_MS = 2000;
 
@@ -40,6 +50,10 @@ export class NtfyTransport implements RelayTransport {
 
   public async publish(topic: string, body: string): Promise<void> {
     const response = await this.fetch(`${this.baseUrl}/${topic}`, { method: 'POST', body });
+    if (response.status === HTTP_TOO_MANY_REQUESTS) {
+      const seconds = Number(response.headers.get('Retry-After'));
+      throw new RelayBusyError(seconds > 0 ? seconds * 1000 : undefined);
+    }
     if (!response.ok) {
       throw new Error(`Relay refused the message (HTTP ${response.status})`);
     }

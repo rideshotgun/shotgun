@@ -2,6 +2,7 @@ import { MessageCodec } from './codec.js';
 import { ConsoleCapture } from './console-capture.js';
 import { toJsonValue } from './json.js';
 import type { JsonValue } from './json.js';
+import { Outbox } from './outbox.js';
 import { createId, isCommandMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { CommandMessage, DeviceMessage, HelloData, LogEntry } from './protocol.js';
 import { topicsFor } from './session-code.js';
@@ -36,7 +37,7 @@ export class RemoteDevice {
     this.code = options.code;
     this.topics = topicsFor(options.code);
     this.transport = options.transport ?? new NtfyTransport();
-    this.outbox = new Outbox(this.transport, this.topics.up);
+    this.outbox = new Outbox(this.transport, this.topics.up, this.codec);
     if (options.captureConsole !== false) {
       this.capture = new ConsoleCapture((entries) => {
         this.sendLog(entries);
@@ -73,9 +74,10 @@ export class RemoteDevice {
   }
 
   private receive(body: string): void {
-    const message = this.codec.decode(body);
-    if (isCommandMessage(message)) {
-      void this.run(message);
+    for (const message of this.codec.decode(body)) {
+      if (isCommandMessage(message)) {
+        void this.run(message);
+      }
     }
   }
 
@@ -106,7 +108,7 @@ export class RemoteDevice {
   }
 
   private send(message: DeviceMessage): void {
-    this.outbox.push(this.codec.encode(message));
+    this.outbox.push(message);
   }
 
   private envelope(): EnvelopeHeader {
@@ -127,34 +129,4 @@ interface EnvelopeHeader {
   readonly v: typeof PROTOCOL_VERSION;
   readonly id: string;
   readonly at: string;
-}
-
-/** Publishes bodies one at a time and in order, so multi-part messages arrive intact. */
-class Outbox {
-  private readonly queue: string[] = [];
-  private draining = false;
-
-  constructor(
-    private readonly transport: RelayTransport,
-    private readonly topic: string,
-  ) {}
-
-  public push(bodies: readonly string[]): void {
-    this.queue.push(...bodies);
-    if (!this.draining) {
-      void this.drain();
-    }
-  }
-
-  private async drain(): Promise<void> {
-    this.draining = true;
-    for (let body = this.queue.shift(); body !== undefined; body = this.queue.shift()) {
-      try {
-        await this.transport.publish(this.topic, body);
-      } catch {
-        // Offline or rate limited: drop it instead of blocking everything behind it.
-      }
-    }
-    this.draining = false;
-  }
 }
