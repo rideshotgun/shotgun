@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shotgun remote console</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="console">
+    <header>
+      <h1>Shotgun remote console</h1>
+      <form id="connect">
+        <input id="code" placeholder="Session code" autocomplete="off" spellcheck="false" />
+        <button type="submit">Connect</button>
+      </form>
+    </header>
+    <main>
+      <pre id="log" aria-live="polite"></pre>
+      <form id="run">
+        <textarea
+          id="source"
+          rows="3"
+          placeholder="JavaScript to run on the device"
+          spellcheck="false"
+        ></textarea>
+        <button type="submit">Run</button>
+      </form>
+    </main>
+    <script type="module" src="/src/console.ts"></script>
+  </body>
+</html>

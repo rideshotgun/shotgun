@@ -65,7 +65,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['apps/probe/**/*.ts'],
+    files: ['apps/probe/**/*.ts', 'packages/remote/**/*.ts'],
     languageOptions: { globals: globals.browser },
   },
 );

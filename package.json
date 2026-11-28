@@ -15,8 +15,9 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check",
-    "probe": "pnpm --filter @rideshotgun/probe dev"
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test",
+    "probe": "pnpm --filter @rideshotgun/probe dev",
+    "test": "pnpm -r run test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

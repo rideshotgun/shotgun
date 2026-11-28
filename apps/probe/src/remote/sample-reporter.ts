@@ -1,5 +1,5 @@
+import type { RemoteDevice } from '@rideshotgun/remote';
 import type { MonitorSample } from '../monitor/freeze-monitor.js';
-import type { RemoteSession } from './remote-session.js';
 
 const HEARTBEAT_MS = 30_000;
 const FROZEN_FPS = 2;
@@ -10,7 +10,7 @@ export class SampleReporter {
   private lastSignature = '';
   private lastSentAt = 0;
 
-  constructor(private readonly session: RemoteSession) {}
+  constructor(private readonly device: RemoteDevice) {}
 
   public report(sample: MonitorSample): void {
     const signature = signatureOf(sample);
@@ -20,7 +20,7 @@ export class SampleReporter {
     }
     this.lastSignature = signature;
     this.lastSentAt = now;
-    void this.session.send('sample', sample);
+    this.device.emit('sample', sample);
   }
 }
 

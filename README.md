@@ -10,6 +10,8 @@ IPTV, a plain URL) as a plugin, and Shotgun plays it on the car's screen.
 Early. What exists today:
 
 - `@rideshotgun/core` – the plugin contracts every source implements.
+- `@rideshotgun/remote` – a remote console for the car's browser: read its logs and run commands on it from
+  your own machine, with no cable and no DevTools.
 - `apps/probe` – a page you open in the car's browser to see exactly what it supports (WebCodecs codecs,
   Media Source, WebGL, WebTransport, frame pacing) and whether a native `<video>` freezes while the canvas
   keeps running.

@@ -1,3 +1,11 @@
+import {
+  clearSessionCode,
+  generateSessionCode,
+  loadSessionCode,
+  registerStandardCommands,
+  RemoteDevice,
+  saveSessionCode,
+} from '@rideshotgun/remote';
 import { FreezeMonitor } from './monitor/freeze-monitor.js';
 import type { MonitorSample } from './monitor/freeze-monitor.js';
 import { DecodeBenchmarkProbe } from './probes/decode-benchmark-probe.js';
@@ -9,7 +17,7 @@ import { runProbes } from './probes/probe.js';
 import { TransportProbe } from './probes/transport-probe.js';
 import { WebCodecsProbe } from './probes/webcodecs-probe.js';
 import { currentBundle, watchForNewBuild } from './remote/auto-reload.js';
-import { RemoteSession } from './remote/remote-session.js';
+import { relayTransport } from './remote/relay.js';
 import { SampleReporter } from './remote/sample-reporter.js';
 import { MonitorView } from './ui/monitor-view.js';
 import { RemoteView } from './ui/remote-view.js';
@@ -33,50 +41,60 @@ const PROBES: readonly Probe[] = [
 class RemoteReporting {
   private readonly view: RemoteView;
   private readonly entries: ProbeReportEntry[] = [];
-  private session: RemoteSession | undefined;
+  private device: RemoteDevice | undefined;
   private reporter: SampleReporter | undefined;
 
   constructor(root: HTMLElement) {
     this.view = new RemoteView(root, {
       start: () => {
-        this.activate(RemoteSession.begin());
+        const code = generateSessionCode();
+        saveSessionCode(code);
+        this.activate(code);
       },
       stop: () => {
         this.deactivate();
       },
     });
-    const resumed = RemoteSession.resume();
-    if (resumed) {
+    const resumed = loadSessionCode();
+    if (resumed === undefined) {
+      this.view.showIdle();
+    } else {
       this.activate(resumed);
       watchForNewBuild();
-    } else {
-      this.view.showIdle();
     }
   }
 
   public addEntry(entry: ProbeReportEntry): void {
     this.entries.push(entry);
-    void this.session?.send('probe', entry);
+    this.device?.emit('probe', entry);
   }
 
   public addSample(sample: MonitorSample): void {
     this.reporter?.report(sample);
   }
 
-  private activate(session: RemoteSession): void {
-    this.session = session;
-    this.reporter = new SampleReporter(session);
-    this.view.showActive(session.code);
-    void session.send('hello', { build: currentBundle(), userAgent: navigator.userAgent });
+  private activate(code: string): void {
+    const label = currentBundle();
+    const transport = relayTransport();
+    const device = new RemoteDevice(
+      label === undefined ? { code, transport } : { code, transport, label },
+    );
+    // The person in the car turned this on, so the helper gets a full console.
+    registerStandardCommands(device, { allowEval: true });
+    device.start();
+    this.device = device;
+    this.reporter = new SampleReporter(device);
+    this.view.showActive(code);
     for (const entry of this.entries) {
-      void session.send('probe', entry);
+      device.emit('probe', entry);
     }
   }
 
   private deactivate(): void {
-    this.session?.end();
-    this.session = undefined;
+    this.device?.stop();
+    this.device = undefined;
     this.reporter = undefined;
+    clearSessionCode();
     this.view.showIdle();
   }
 }

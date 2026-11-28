@@ -121,3 +121,30 @@ button {
   letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
 }
+
+.console form {
+  display: flex;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.console input,
+.console textarea {
+  flex: 1;
+  font:
+    16px ui-monospace,
+    monospace;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #2a2e33;
+  background: #16191d;
+  color: inherit;
+}
+
+.console #log {
+  height: 55vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 8px;
+  background: #16191d;
+}

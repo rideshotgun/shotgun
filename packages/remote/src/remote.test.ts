@@ -1,0 +1,245 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MessageCodec } from './codec.js';
+import { registerStandardCommands } from './commands.js';
+import { RemoteCommandError, RemoteController } from './controller.js';
+import { RemoteDevice } from './device.js';
+import type { DeviceMessage, EventMessage } from './protocol.js';
+import { normalizeSessionCode, topicsFor } from './session-code.js';
+import { FakeRelay } from './testing/fake-relay.js';
+import { MemoryTransport } from './testing/memory-transport.js';
+import { NtfyTransport } from './transport.js';
+
+const CODE = 'ABCD2345';
+
+function eventMessage(payload: string): EventMessage {
+  return {
+    v: 1,
+    id: 'message-1',
+    kind: 'event',
+    at: '2026-11-28T00:00:00.000Z',
+    data: { name: 'test', payload },
+  };
+}
+
+describe('MessageCodec', () => {
+  it('sends a small message as one body', () => {
+    const codec = new MessageCodec();
+    const bodies = codec.encode(eventMessage('hi'));
+    expect(bodies).toHaveLength(1);
+    expect(new MessageCodec().decode(bodies[0] ?? '')).toEqual(eventMessage('hi'));
+  });
+
+  it('splits a large message into relay-sized ASCII parts and reassembles it', () => {
+    const message = eventMessage('日本語 ✓ '.repeat(1500));
+    const bodies = new MessageCodec().encode(message);
+    expect(bodies.length).toBeGreaterThan(1);
+    for (const body of bodies) {
+      expect(new TextEncoder().encode(body).length).toBeLessThan(4096);
+    }
+    const receiver = new MessageCodec();
+    const decoded = bodies.map((body) => receiver.decode(body));
+    expect(decoded.slice(0, -1).every((value) => value === undefined)).toBe(true);
+    expect(decoded.at(-1)).toEqual(message);
+  });
+
+  it('ignores bodies that are not JSON', () => {
+    expect(new MessageCodec().decode('not json')).toBeUndefined();
+  });
+});
+
+describe('session codes', () => {
+  it('accepts a code however it was typed', () => {
+    expect(normalizeSessionCode('abcd 2345')).toBe(CODE);
+    expect(topicsFor('abcd-2345')).toEqual(topicsFor(CODE));
+  });
+});
+
+describe('device and controller', () => {
+  let transport: MemoryTransport;
+  let device: RemoteDevice;
+  let controller: RemoteController;
+  let received: DeviceMessage[];
+
+  beforeEach(() => {
+    transport = new MemoryTransport();
+    device = new RemoteDevice({ code: CODE, transport, captureConsole: false, label: 'build-1' });
+    controller = new RemoteController({ code: CODE, transport });
+    received = [];
+    controller.onMessage((message) => received.push(message));
+    controller.start();
+  });
+
+  afterEach(() => {
+    device.stop();
+    controller.stop();
+  });
+
+  it('announces itself with the commands it accepts', async () => {
+    registerStandardCommands(device);
+    device.start();
+    await vi.waitFor(() => {
+      expect(received).toHaveLength(1);
+    });
+    expect(received[0]).toMatchObject({
+      kind: 'hello',
+      data: { label: 'build-1', commands: ['ping', 'reload', 'navigate'] },
+    });
+  });
+
+  it('answers a command', async () => {
+    registerStandardCommands(device);
+    device.start();
+    await expect(controller.command('ping')).resolves.toBe('pong');
+  });
+
+  it('runs eval only when it was allowed', async () => {
+    registerStandardCommands(device, { allowEval: true });
+    device.start();
+    await expect(controller.command('eval', '6 * 7')).resolves.toBe(42);
+    await expect(controller.command('eval', 'Promise.resolve([1, 2])')).resolves.toEqual([1, 2]);
+  });
+
+  it('refuses eval by default', async () => {
+    registerStandardCommands(device);
+    device.start();
+    await expect(controller.command('eval', '1')).rejects.toThrow('Unknown command: eval');
+  });
+
+  it('reports a failing handler as an error', async () => {
+    device.handle('explode', () => {
+      throw new TypeError('boom');
+    });
+    device.start();
+    await expect(controller.command('explode')).rejects.toThrow(RemoteCommandError);
+    await expect(controller.command('explode')).rejects.toThrow('TypeError: boom');
+  });
+
+  it('carries a large result across several parts', async () => {
+    const big = 'x'.repeat(20_000);
+    device.handle('big', () => big);
+    device.start();
+    await expect(controller.command('big')).resolves.toBe(big);
+    expect(transport.published.length).toBeGreaterThan(6);
+  });
+
+  it('times out when no device answers', async () => {
+    await expect(controller.command('ping', null, 30)).rejects.toThrow('No answer to ping');
+  });
+
+  it('delivers application events', async () => {
+    device.start();
+    device.emit('sample', { fps: 60 });
+    await vi.waitFor(() => {
+      expect(received.at(-1)).toMatchObject({
+        kind: 'event',
+        data: { name: 'sample', payload: { fps: 60 } },
+      });
+    });
+  });
+
+  it('ignores commands that are not well-formed', async () => {
+    device.handle('ping', () => 'pong');
+    device.start();
+    await transport.publish(topicsFor(CODE).down, JSON.stringify({ kind: 'command', data: {} }));
+    await transport.publish(topicsFor(CODE).down, 'garbage');
+    await expect(controller.command('ping')).resolves.toBe('pong');
+  });
+});
+
+describe('console capture', () => {
+  it('mirrors console output to the controller in batches', async () => {
+    vi.useFakeTimers();
+    const transport = new MemoryTransport();
+    const device = new RemoteDevice({ code: CODE, transport });
+    const controller = new RemoteController({ code: CODE, transport });
+    const received: DeviceMessage[] = [];
+    controller.onMessage((message) => received.push(message));
+    controller.start();
+    const silenced = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    device.start();
+
+    console.warn('low battery', { percent: 12 });
+    console.warn(new RangeError('too far'));
+    await vi.advanceTimersByTimeAsync(2100);
+
+    const logs = received.filter((message) => message.kind === 'log');
+    expect(logs).toHaveLength(1);
+    expect(logs[0]?.data.entries.map((entry) => entry.level)).toEqual(['warn', 'warn']);
+    expect(logs[0]?.data.entries[0]?.text).toBe('low battery {"percent":12}');
+    expect(logs[0]?.data.entries[1]?.text).toContain('RangeError: too far');
+
+    device.stop();
+    controller.stop();
+    silenced.mockRestore();
+    vi.useRealTimers();
+  });
+});
+
+describe('NtfyTransport', () => {
+  let relay: FakeRelay;
+  let transport: NtfyTransport;
+
+  beforeEach(async () => {
+    relay = new FakeRelay();
+    transport = new NtfyTransport(await relay.start());
+  });
+
+  afterEach(async () => {
+    await relay.stop();
+  });
+
+  it('delivers only messages published after subscribing', async () => {
+    await transport.publish('topic', 'before');
+    const received: string[] = [];
+    const subscription = transport.subscribe('topic', (body) => received.push(body));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await transport.publish('topic', 'after');
+    await vi.waitFor(() => {
+      expect(received).toEqual(['after']);
+    });
+    subscription.close();
+  });
+
+  it('replays earlier messages when asked', async () => {
+    await transport.publish('topic', 'earlier');
+    const received: string[] = [];
+    const subscription = transport.subscribe('topic', (body) => received.push(body), {
+      replay: '10m',
+    });
+    await vi.waitFor(() => {
+      expect(received).toEqual(['earlier']);
+    });
+    subscription.close();
+  });
+
+  it('resumes after a dropped connection without losing or repeating messages', async () => {
+    const received: string[] = [];
+    const subscription = transport.subscribe('topic', (body) => received.push(body));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await transport.publish('topic', 'one');
+    await vi.waitFor(() => {
+      expect(received).toEqual(['one']);
+    });
+    relay.dropStreams();
+    await transport.publish('topic', 'two');
+    await vi.waitFor(
+      () => {
+        expect(received).toEqual(['one', 'two']);
+      },
+      { timeout: 5000 },
+    );
+    subscription.close();
+  });
+
+  it('runs a full device and controller session through a real HTTP relay', async () => {
+    const device = new RemoteDevice({ code: CODE, transport, captureConsole: false });
+    const controller = new RemoteController({ code: CODE, transport });
+    registerStandardCommands(device, { allowEval: true });
+    device.start();
+    controller.start();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await expect(controller.command('eval', '"a".repeat(9000).length')).resolves.toBe(9000);
+    device.stop();
+    controller.stop();
+  });
+});
