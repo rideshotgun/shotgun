@@ -26,41 +26,46 @@ h2 {
   color: #9aa0a6;
 }
 
-.monitor {
+.stages {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
-  gap: 16px 24px;
-  align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
 }
 
-.monitor-stage {
+.stage {
+  margin: 0;
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
-.monitor-stage canvas,
-.monitor-stage video {
-  width: 320px;
-  height: 180px;
+.stage figcaption {
+  font-size: 15px;
+  color: #9aa0a6;
+}
+
+.stage canvas,
+.stage video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
   background: #000;
   border-radius: 8px;
 }
 
-.rates {
-  display: grid;
-  grid-template-columns: max-content max-content;
-  gap: 8px 24px;
-  font-size: 28px;
+.rate {
+  font-size: 22px;
   font-variant-numeric: tabular-nums;
 }
 
-.rates > div {
-  grid-column: 1 / -1;
+.status {
+  margin-top: 16px;
   font-size: 18px;
 }
 
+.status p {
+  margin: 4px 0;
+}
+
 .verdict {
-  grid-column: 1 / -1;
   font-size: 22px;
   font-weight: 600;
 }
