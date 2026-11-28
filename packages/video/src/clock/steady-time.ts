@@ -9,7 +9,7 @@ export interface SteadyTimeOptions {
   readonly staleMs: number;
 }
 
-const DEFAULTS: SteadyTimeOptions = { settleMs: 300, snapUs: 100_000, staleMs: 250 };
+const DEFAULTS: SteadyTimeOptions = { settleMs: 300, snapUs: 150_000, staleMs: 250 };
 
 /**
  * Turns a time that moves in fits and starts into one that flows.

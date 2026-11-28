@@ -7,6 +7,7 @@ import { DashMedia } from './source/dash-media.js';
 import { WallClock } from './clock/media-clock.js';
 import { SteadyTime } from './clock/steady-time.js';
 import { CadenceMeter } from './engine/cadence-meter.js';
+import { heardPositionS } from './engine/heard-position.js';
 import { FrameQueue } from './engine/frame-queue.js';
 import type { TimedFrame } from './engine/frame-queue.js';
 import { VideoError } from './errors.js';
@@ -295,6 +296,27 @@ describe('SteadyTime', () => {
     expect(steady.sample(5_400_000, 1000)).toBe(5_400_000);
     steady.reset();
     expect(steady.sample(5_450_000, 1010)).toBe(5_450_000);
+  });
+});
+
+describe('heardPositionS', () => {
+  it('adds the time since the report to the reported position', () => {
+    expect(heardPositionS(10, { contextTime: 9.7, performanceTime: 1000 }, 1050)).toBeCloseTo(9.75);
+  });
+
+  it('falls back to the handed-over position when there is no usable report', () => {
+    expect(heardPositionS(10, {}, 1000)).toBe(10);
+    expect(heardPositionS(10, { contextTime: 9, performanceTime: 0 }, 1000)).toBe(10);
+  });
+
+  it('holds a stray report to the believable range without ever switching source', () => {
+    // A report from before a pause puts the heard position far ahead.
+    expect(heardPositionS(10, { contextTime: 9.9, performanceTime: 1000 }, 5000)).toBe(10);
+    expect(heardPositionS(10, { contextTime: 2, performanceTime: 1000 }, 1000)).toBe(9.5);
+    // Readings either side of any one lag stay close together: nothing to flip between.
+    const justInside = heardPositionS(10, { contextTime: 9.751, performanceTime: 1000 }, 1000);
+    const justOutside = heardPositionS(10, { contextTime: 9.749, performanceTime: 1000 }, 1000);
+    expect(Math.abs(justInside - justOutside)).toBeLessThan(0.01);
   });
 });
 

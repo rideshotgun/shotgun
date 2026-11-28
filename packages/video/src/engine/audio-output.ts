@@ -2,6 +2,7 @@ import type { MediaClock } from '../clock/media-clock.js';
 import { SteadyTime } from '../clock/steady-time.js';
 import { toVideoError } from '../errors.js';
 import type { AudioFormat, TrackReader } from '../source/media.js';
+import { heardPositionS } from './heard-position.js';
 import { SampleBuffer } from './sample-buffer.js';
 import type { BufferErrorListener } from './sample-buffer.js';
 
@@ -16,8 +17,6 @@ const JOIN_TOLERANCE_S = 0.02;
 const UNLOCK_TIMEOUT_MS = 1500;
 /** The first block is queued this far ahead when the clock starts, so the hardware has time to pick it up. */
 const START_LEAD_S = 0.06;
-/** A hardware position report further than this behind the context's own time is not believed. */
-const MAX_OUTPUT_LAG_S = 0.25;
 
 /** A decoded block of sound waiting for the clock to start. */
 interface WaitingBlock {
@@ -251,25 +250,13 @@ export class AudioOutput implements MediaClock {
     }
   }
 
-  /**
-   * Where the audio hardware is on the context's timeline at this instant.
-   *
-   * The context's own `currentTime` says what has been handed to the hardware, which runs ahead of
-   * what is heard. The browser also reports which sample was leaving the speakers at a known moment;
-   * that sample plus the time since is what is being heard now, so the picture is placed by that.
-   * Reports that make no sense (stale after a pause, or far from the context's time) are ignored.
-   */
+  /** Where on the context's timeline the sound being heard at this instant is. */
   private hardwarePositionS(): number {
     const handedOverS = this.context.currentTime;
     if (this.context.state !== 'running') {
       return handedOverS;
     }
-    const { contextTime, performanceTime } = this.context.getOutputTimestamp();
-    if (contextTime === undefined || performanceTime === undefined || performanceTime <= 0) {
-      return handedOverS;
-    }
-    const heardS = contextTime + (performance.now() - performanceTime) / 1000;
-    return heardS > handedOverS || heardS < handedOverS - MAX_OUTPUT_LAG_S ? handedOverS : heardS;
+    return heardPositionS(handedOverS, this.context.getOutputTimestamp(), performance.now());
   }
 
   /**
