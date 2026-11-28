@@ -5,9 +5,9 @@ import type { JsonValue } from './json.js';
 import { Outbox } from './outbox.js';
 import { createId, isCommandMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { CommandMessage, DeviceMessage, HelloData, LogEntry } from './protocol.js';
-import { topicsFor } from './session-code.js';
-import type { SessionTopics } from './session-code.js';
-import { NtfyTransport } from './transport.js';
+import { createTransport } from './create-transport.js';
+import { openSession } from './session.js';
+import type { Session } from './session.js';
 import type { RelayTransport, Subscription } from './transport.js';
 
 /** Runs one command. Whatever it returns (or resolves to) is sent back as the result. */
@@ -25,19 +25,22 @@ export interface RemoteDeviceOptions {
 /** The side that runs in the page being debugged: reports what happens and executes commands. */
 export class RemoteDevice {
   public readonly code: string;
-  private readonly topics: SessionTopics;
-  private readonly transport: RelayTransport;
+  private readonly session: Promise<Session>;
   private readonly codec = new MessageCodec();
   private readonly handlers = new Map<string, CommandHandler>();
   private readonly outbox: Outbox;
   private readonly capture: ConsoleCapture | undefined;
   private subscription: Subscription | undefined;
+  private started = false;
+  private listening: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: RemoteDeviceOptions) {
     this.code = options.code;
-    this.topics = topicsFor(options.code);
-    this.transport = options.transport ?? new NtfyTransport();
-    this.outbox = new Outbox(this.transport, this.topics.up, this.codec);
+    this.session = openSession(options.code, options.transport ?? createTransport());
+    this.outbox = new Outbox(async (body) => {
+      const session = await this.session;
+      await session.transport.publish(session.topics.up, body);
+    }, this.codec);
     if (options.captureConsole !== false) {
       this.capture = new ConsoleCapture((entries) => {
         this.sendLog(entries);
@@ -52,20 +55,41 @@ export class RemoteDevice {
   }
 
   public start(): void {
-    if (this.subscription) {
+    if (this.started) {
       return;
     }
-    this.subscription = this.transport.subscribe(this.topics.down, (body) => {
-      this.receive(body);
-    });
+    this.started = true;
     this.capture?.install();
-    this.send({ ...this.envelope(), kind: 'hello', data: this.describe() });
+    this.listening = this.listen();
+    this.announce();
   }
 
   public stop(): void {
+    this.started = false;
     this.capture?.uninstall();
     this.subscription?.close();
     this.subscription = undefined;
+  }
+
+  /** Resolves once the device is subscribed to its command topic. */
+  public async ready(): Promise<void> {
+    await this.listening;
+  }
+
+  /** Tells the controller who this is and which commands it accepts. */
+  public announce(): HelloData {
+    const hello = this.describe();
+    this.send({ ...this.envelope(), kind: 'hello', data: hello });
+    return hello;
+  }
+
+  private async listen(): Promise<void> {
+    const session = await this.session;
+    if (this.started) {
+      this.subscription = session.transport.subscribe(session.topics.down, (body) => {
+        this.receive(body);
+      });
+    }
   }
 
   /** Reports application data to the controller. */

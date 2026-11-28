@@ -1,8 +1,8 @@
 import { isRecord } from './json.js';
 import type { RemoteMessage } from './protocol.js';
 
-/** Relays cap message size (ntfy.sh: 4 KB), so anything bigger travels in parts. */
-const MAX_BODY_CHARS = 3000;
+/** Relays cap message size (ntfy.sh: 4 KB after encryption), so anything bigger travels in parts. */
+const MAX_BODY_CHARS = 2800;
 const MAX_PENDING_MESSAGES = 32;
 
 interface MessagePart {

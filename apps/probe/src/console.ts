@@ -50,7 +50,11 @@ class ConsolePage {
     });
     controller.start();
     this.controller = controller;
-    this.print(`Connected to ${code}`);
+    this.print(`Listening for ${code}`);
+    // Ask a device that is already running to introduce itself.
+    controller.command('describe').catch(() => {
+      this.print('No device has answered yet');
+    });
   }
 
   private async run(source: string): Promise<void> {

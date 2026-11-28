@@ -3,9 +3,9 @@ import type { JsonValue } from './json.js';
 import { Outbox } from './outbox.js';
 import { createId, isDeviceMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { CommandMessage, DeviceMessage, ResultData } from './protocol.js';
-import { topicsFor } from './session-code.js';
-import type { SessionTopics } from './session-code.js';
-import { NtfyTransport } from './transport.js';
+import { createTransport } from './create-transport.js';
+import { openSession } from './session.js';
+import type { Session } from './session.js';
 import type { RelayTransport, Subscription } from './transport.js';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -30,38 +30,41 @@ interface PendingCommand {
 
 /** The side that drives a device: reads what it reports and sends it commands. */
 export class RemoteController {
-  private readonly topics: SessionTopics;
-  private readonly transport: RelayTransport;
+  private readonly session: Promise<Session>;
   private readonly codec = new MessageCodec();
   private readonly listeners = new Set<DeviceMessageListener>();
   private readonly pending = new Map<string, PendingCommand>();
   private readonly outbox: Outbox;
   private subscription: Subscription | undefined;
+  private started = false;
+  private listening: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: RemoteControllerOptions) {
-    this.topics = topicsFor(options.code);
-    this.transport = options.transport ?? new NtfyTransport();
-    this.outbox = new Outbox(this.transport, this.topics.down, this.codec);
+    this.session = openSession(options.code, options.transport ?? createTransport());
+    this.outbox = new Outbox(async (body) => {
+      const session = await this.session;
+      await session.transport.publish(session.topics.down, body);
+    }, this.codec);
   }
 
   public start(): void {
-    if (this.subscription) {
+    if (this.started) {
       return;
     }
-    const subscribeOptions =
-      this.options.replay === undefined ? {} : { replay: this.options.replay };
-    this.subscription = this.transport.subscribe(
-      this.topics.up,
-      (body) => {
-        this.receive(body);
-      },
-      subscribeOptions,
-    );
+    this.started = true;
+    this.listening = this.listen();
   }
 
   public stop(): void {
+    this.started = false;
     this.subscription?.close();
     this.subscription = undefined;
+  }
+
+  /** Resolves once the controller is listening, so a command sent next cannot miss its answer. */
+  public async ready(): Promise<void> {
+    await this.session;
+    await this.listening;
   }
 
   public onMessage(listener: DeviceMessageListener): void {
@@ -87,6 +90,21 @@ export class RemoteController {
       throw new RemoteCommandError(result.error ?? `${name} failed`);
     }
     return result.value ?? null;
+  }
+
+  private async listen(): Promise<void> {
+    const session = await this.session;
+    if (!this.started) {
+      return;
+    }
+    const options = this.options.replay === undefined ? {} : { replay: this.options.replay };
+    this.subscription = session.transport.subscribe(
+      session.topics.up,
+      (body) => {
+        this.receive(body);
+      },
+      options,
+    );
   }
 
   private async waitFor(id: string, name: string, timeoutMs: number): Promise<ResultData> {

@@ -27,7 +27,7 @@ export class RelayBusyError extends Error {
 }
 
 const HTTP_TOO_MANY_REQUESTS = 429;
-const DEFAULT_RELAY_URL = 'https://ntfy.sh';
+const NTFY_URL = 'https://ntfy.sh';
 const RECONNECT_DELAY_MS = 2000;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -42,7 +42,7 @@ export class NtfyTransport implements RelayTransport {
   private readonly baseUrl: string;
   private readonly fetch: Fetch;
 
-  constructor(baseUrl: string = DEFAULT_RELAY_URL, fetchImplementation?: Fetch) {
+  constructor(baseUrl: string = NTFY_URL, fetchImplementation?: Fetch) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.fetch =
       fetchImplementation ?? (async (input, init) => await globalThis.fetch(input, init));

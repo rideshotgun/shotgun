@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { RemoteController } from './controller.js';
+import { createTransport } from './create-transport.js';
 import type { JsonValue } from './json.js';
 import type { DeviceMessage } from './protocol.js';
 
@@ -13,7 +14,8 @@ Commands:
   open <url>      Send the page to another URL
 
 Environment:
-  SHOTGUN_RELAY   Relay base URL (default https://ntfy.sh)`;
+  SHOTGUN_RELAY   Relay URL: wss:// for an MQTT broker, https:// for an ntfy server
+                  (default: a free public MQTT broker)`;
 
 interface Invocation {
   readonly code: string;
@@ -27,13 +29,13 @@ async function main(): Promise<number> {
     console.error(USAGE);
     return 2;
   }
-  const { NtfyTransport } = await import('./transport.js');
   const controller = new RemoteController({
     code: invocation.code,
-    transport: new NtfyTransport(process.env.SHOTGUN_RELAY),
+    transport: createTransport(process.env.SHOTGUN_RELAY),
     ...(invocation.command === 'logs' ? { replay: '10m' } : {}),
   });
   controller.start();
+  await controller.ready();
   try {
     return await run(controller, invocation);
   } finally {

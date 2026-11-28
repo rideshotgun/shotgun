@@ -1,7 +1,8 @@
-import { NtfyTransport } from '@rideshotgun/remote';
+import { createTransport } from '@rideshotgun/remote';
+import type { RelayTransport } from '@rideshotgun/remote';
 
-/** The relay to use: ntfy.sh, or your own ntfy server when the page is opened with `?relay=https://…`. */
-export function relayTransport(): NtfyTransport {
+/** The relay to use: the public default, or your own when the page is opened with `?relay=wss://…`. */
+export function relayTransport(): RelayTransport {
   const custom = new URLSearchParams(location.search).get('relay');
-  return new NtfyTransport(custom ?? undefined);
+  return createTransport(custom ?? undefined);
 }

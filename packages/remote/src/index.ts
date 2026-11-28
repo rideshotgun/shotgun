@@ -4,6 +4,8 @@ export { RemoteController, RemoteCommandError } from './controller.js';
 export type { DeviceMessageListener, RemoteControllerOptions } from './controller.js';
 export { registerStandardCommands } from './commands.js';
 export type { StandardCommandOptions } from './commands.js';
+export { createTransport } from './create-transport.js';
+export { MqttTransport, PUBLIC_BROKER_URL } from './mqtt-transport.js';
 export { NtfyTransport, RelayBusyError } from './transport.js';
 export type {
   MessageListener,
@@ -15,11 +17,10 @@ export {
   clearSessionCode,
   generateSessionCode,
   loadSessionCode,
-  normalizeSessionCode,
   saveSessionCode,
-  topicsFor,
 } from './session-code.js';
-export type { SessionTopics } from './session-code.js';
+export { normalizeSessionCode, openSession } from './session.js';
+export type { Session, SessionTopics } from './session.js';
 export { toJsonValue } from './json.js';
 export type { JsonObject, JsonValue } from './json.js';
 export type {

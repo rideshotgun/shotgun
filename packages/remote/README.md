@@ -3,8 +3,13 @@
 A remote console and command channel for browsers you can't attach DevTools to, like the one in a Tesla.
 
 The page being debugged (the **device**) and whoever is debugging it (the **controller**) never connect to
-each other. Both talk to a public relay ([ntfy](https://ntfy.sh), or your own ntfy server) under a
-session code, so it works from a car on LTE to a laptop behind a firewall.
+each other. Both talk to a relay under a session code, so it works from a car on LTE to a laptop behind a
+firewall. With nothing configured that relay is a free public MQTT broker: no account, no server to run.
+Topic names and an encryption key are derived from the code, so the broker and anyone else on it see only
+ciphertext.
+
+To use your own relay, pass a transport: `createTransport('wss://your-broker/mqtt')` for any MQTT broker
+with a WebSocket listener, or `createTransport('https://your-ntfy-server')` for ntfy.
 
 ## In the page
 
@@ -43,6 +48,6 @@ await controller.command('eval', 'navigator.userAgent');
 
 ## Security
 
-The session code is the only secret. Anyone who has it can read what the device reports and run every
-command it registered, so start sessions only when the person at the device asks for one, and leave
+The session code is the only secret, and it never leaves the two ends. Anyone who has it can read what the
+device reports and run every command it registered, so start sessions only when the person at the device asks for one, and leave
 `allowEval` off unless they expect you to run code on their page.

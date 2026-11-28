@@ -1,11 +1,10 @@
 import type { RemoteDevice } from '@rideshotgun/remote';
 import type { MonitorSample } from '../monitor/freeze-monitor.js';
 
-const HEARTBEAT_MS = 30_000;
+const HEARTBEAT_MS = 60_000;
 const FROZEN_FPS = 2;
-const ALIVE_FPS = 20;
 
-/** Sends a monitor sample when the picture changes shape, plus a heartbeat, to stay inside relay limits. */
+/** Sends a monitor sample when a path starts or stops moving, plus a slow heartbeat. */
 export class SampleReporter {
   private lastSignature = '';
   private lastSentAt = 0;
@@ -35,9 +34,7 @@ function signatureOf(sample: MonitorSample): string {
   return `${rates.map(bucket).join('')}:${sample.browserPauses}`;
 }
 
+/** Only "moving" or "stopped": frame rates that hover around a threshold must not cause a flood. */
 function bucket(fps: number): string {
-  if (fps < FROZEN_FPS) {
-    return 'x';
-  }
-  return fps < ALIVE_FPS ? 'l' : 'o';
+  return fps < FROZEN_FPS ? 'x' : 'o';
 }

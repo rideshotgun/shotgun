@@ -1,7 +1,6 @@
 import type { MessageCodec } from './codec.js';
 import type { RemoteMessage } from './protocol.js';
 import { RelayBusyError } from './transport.js';
-import type { RelayTransport } from './transport.js';
 
 /** Wait this long for more messages before sending, so a burst travels as one request. */
 const COLLECT_MS = 200;
@@ -13,6 +12,9 @@ const OFFLINE_WAIT_MS = 3000;
 const MAX_ATTEMPTS = 8;
 const MAX_QUEUED_MESSAGES = 500;
 
+/** Delivers one encoded body to wherever this outbox sends. */
+export type Publisher = (body: string) => Promise<void>;
+
 /**
  * Sends messages in order and in as few relay requests as possible: everything waiting goes out
  * together, and when the relay says "slow down" the batch waits and retries instead of being lost.
@@ -22,8 +24,7 @@ export class Outbox {
   private draining = false;
 
   constructor(
-    private readonly transport: RelayTransport,
-    private readonly topic: string,
+    private readonly publish: Publisher,
     private readonly codec: MessageCodec,
   ) {}
 
@@ -56,7 +57,7 @@ export class Outbox {
     let busyWait = DEFAULT_BUSY_WAIT_MS;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       try {
-        await this.transport.publish(this.topic, body);
+        await this.publish(body);
         return;
       } catch (error: unknown) {
         if (error instanceof RelayBusyError) {

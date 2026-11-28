@@ -14,7 +14,7 @@ export class RemoteView {
     const note = document.createElement('p');
     note.className = 'muted';
     note.textContent =
-      'Let someone helping you debug see this page’s results and console, and run code on this page, through a public relay (ntfy.sh). Only people you give the code to can connect.';
+      'Let someone helping you debug see this page’s results and console, and run code on this page, through a public relay. Messages are encrypted with the code, so only people you give it to can connect.';
     this.root.replaceChildren(note, button('Start remote session', this.actions.start));
   }
 

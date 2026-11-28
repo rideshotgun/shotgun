@@ -4,7 +4,9 @@ import { registerStandardCommands } from './commands.js';
 import { RemoteCommandError, RemoteController } from './controller.js';
 import { RemoteDevice } from './device.js';
 import type { DeviceMessage, EventMessage } from './protocol.js';
-import { normalizeSessionCode, topicsFor } from './session-code.js';
+import { MqttTransport } from './mqtt-transport.js';
+import { normalizeSessionCode, openSession } from './session.js';
+import { FakeBroker } from './testing/fake-broker.js';
 import { FakeRelay } from './testing/fake-relay.js';
 import { MemoryTransport } from './testing/memory-transport.js';
 import { NtfyTransport } from './transport.js';
@@ -51,10 +53,36 @@ describe('MessageCodec', () => {
   });
 });
 
-describe('session codes', () => {
-  it('accepts a code however it was typed', () => {
+describe('sessions', () => {
+  it('accepts a code however it was typed', async () => {
     expect(normalizeSessionCode('abcd 2345')).toBe(CODE);
-    expect(topicsFor('abcd-2345')).toEqual(topicsFor(CODE));
+    const typed = await openSession('abcd-2345', new MemoryTransport());
+    const exact = await openSession(CODE, new MemoryTransport());
+    expect(typed.topics).toEqual(exact.topics);
+  });
+
+  it('keeps the code and the messages off the wire', async () => {
+    const wire = new MemoryTransport();
+    const session = await openSession(CODE, wire);
+    const received: string[] = [];
+    session.transport.subscribe(session.topics.up, (body) => received.push(body));
+    await session.transport.publish(session.topics.up, 'top secret');
+    await vi.waitFor(() => {
+      expect(received).toEqual(['top secret']);
+    });
+    expect(session.topics.up).not.toContain(CODE);
+    expect(wire.published.join('')).not.toContain('top secret');
+  });
+
+  it('cannot read a session opened with a different code', async () => {
+    const wire = new MemoryTransport();
+    const mine = await openSession(CODE, wire);
+    const theirs = await openSession('ZZZZ9999', wire);
+    const overheard: string[] = [];
+    theirs.transport.subscribe(mine.topics.up, (body) => overheard.push(body));
+    await mine.transport.publish(mine.topics.up, 'top secret');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(overheard).toEqual([]);
   });
 });
 
@@ -64,13 +92,14 @@ describe('device and controller', () => {
   let controller: RemoteController;
   let received: DeviceMessage[];
 
-  beforeEach(() => {
+  beforeEach(async () => {
     transport = new MemoryTransport();
     device = new RemoteDevice({ code: CODE, transport, captureConsole: false, label: 'build-1' });
     controller = new RemoteController({ code: CODE, transport });
     received = [];
     controller.onMessage((message) => received.push(message));
     controller.start();
+    await controller.ready();
   });
 
   afterEach(() => {
@@ -86,7 +115,7 @@ describe('device and controller', () => {
     });
     expect(received[0]).toMatchObject({
       kind: 'hello',
-      data: { label: 'build-1', commands: ['ping', 'reload', 'navigate'] },
+      data: { label: 'build-1', commands: ['ping', 'describe', 'reload', 'navigate'] },
     });
   });
 
@@ -165,33 +194,39 @@ describe('device and controller', () => {
   it('ignores commands that are not well-formed', async () => {
     device.handle('ping', () => 'pong');
     device.start();
-    await transport.publish(topicsFor(CODE).down, JSON.stringify([{ kind: 'command', data: {} }]));
-    await transport.publish(topicsFor(CODE).down, 'garbage');
+    const session = await openSession(CODE, transport);
+    await session.transport.publish(session.topics.down, JSON.stringify([{ kind: 'command' }]));
+    await session.transport.publish(session.topics.down, 'garbage');
+    await transport.publish(session.topics.down, 'not even encrypted');
     await expect(controller.command('ping')).resolves.toBe('pong');
   });
 });
 
 describe('console capture', () => {
   afterEach(() => {
-    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
   it('mirrors console output to the controller in batches', async () => {
-    vi.useFakeTimers();
     const transport = new MemoryTransport();
     const device = new RemoteDevice({ code: CODE, transport });
     const controller = new RemoteController({ code: CODE, transport });
     const received: DeviceMessage[] = [];
     controller.onMessage((message) => received.push(message));
     controller.start();
+    await controller.ready();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     device.start();
 
     console.warn('low battery', { percent: 12 });
     console.warn(new RangeError('too far'));
-    await vi.advanceTimersByTimeAsync(3000);
 
+    await vi.waitFor(
+      () => {
+        expect(received.some((message) => message.kind === 'log')).toBe(true);
+      },
+      { timeout: 4500 },
+    );
     const logs = received.filter((message) => message.kind === 'log');
     expect(logs).toHaveLength(1);
     expect(logs[0]?.data.entries.map((entry) => entry.level)).toEqual(['warn', 'warn']);
@@ -265,8 +300,78 @@ describe('NtfyTransport', () => {
     registerStandardCommands(device, { allowEval: true });
     device.start();
     controller.start();
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await Promise.all([device.ready(), controller.ready()]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
     await expect(controller.command('eval', '"a".repeat(9000).length')).resolves.toBe(9000);
+    device.stop();
+    controller.stop();
+  });
+});
+
+describe('MqttTransport', () => {
+  let broker: FakeBroker;
+  let url: string;
+
+  beforeEach(async () => {
+    broker = new FakeBroker();
+    url = await broker.start();
+  });
+
+  afterEach(async () => {
+    await broker.stop();
+  });
+
+  it('delivers published messages to subscribers of that topic only', async () => {
+    const sender = new MqttTransport(url);
+    const receiver = new MqttTransport(url);
+    const received: string[] = [];
+    const other: string[] = [];
+    const subscription = receiver.subscribe('a/topic', (body) => received.push(body));
+    const otherSubscription = receiver.subscribe('b/topic', (body) => other.push(body));
+    const keepOpen = sender.subscribe('sender/idle', () => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await sender.publish('a/topic', 'héllo ✓');
+    await vi.waitFor(() => {
+      expect(received).toEqual(['héllo ✓']);
+    });
+    expect(other).toEqual([]);
+    subscription.close();
+    otherSubscription.close();
+    keepOpen.close();
+  });
+
+  it('reconnects and resubscribes after the broker drops it', async () => {
+    const transport = new MqttTransport(url);
+    const received: string[] = [];
+    const subscription = transport.subscribe('topic', (body) => received.push(body));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    broker.dropConnections();
+    await vi.waitFor(
+      async () => {
+        await transport.publish('topic', 'back');
+        expect(received).toContain('back');
+      },
+      { timeout: 8000, interval: 500 },
+    );
+    subscription.close();
+  });
+
+  it('runs an encrypted device and controller session through a broker', async () => {
+    const device = new RemoteDevice({
+      code: CODE,
+      transport: new MqttTransport(url),
+      captureConsole: false,
+    });
+    const controller = new RemoteController({ code: CODE, transport: new MqttTransport(url) });
+    registerStandardCommands(device, { allowEval: true });
+    device.start();
+    controller.start();
+    await Promise.all([device.ready(), controller.ready()]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect(controller.command('eval', '"b".repeat(9000).length')).resolves.toBe(9000);
+    await expect(controller.command('describe')).resolves.toMatchObject({
+      commands: ['ping', 'describe', 'reload', 'navigate', 'eval'],
+    });
     device.stop();
     controller.stop();
   });
