@@ -16,6 +16,7 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
+    "@rideshotgun/real-debrid": "workspace:*",
     "@rideshotgun/remote": "workspace:*",
     "@rideshotgun/tesla": "workspace:*",
     "@rideshotgun/video": "workspace:*",

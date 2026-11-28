@@ -4,6 +4,10 @@ import type { BytesFetcher } from './bytes/fetch-bytes.js';
 import { MemoryByteSource } from './bytes/memory-byte-source.js';
 import { parseManifest, segmentUrl } from './dash/manifest.js';
 import { DashMedia } from './source/dash-media.js';
+import type { Media, TrackReader, VideoFormat } from './source/media.js';
+import { openWith } from './source/media-opener.js';
+import type { MediaOpener } from './source/media-opener.js';
+import { RestartingMedia } from './source/restarting-media.js';
 import { WallClock } from './clock/media-clock.js';
 import { SteadyTime } from './clock/steady-time.js';
 import { CadenceMeter } from './engine/cadence-meter.js';
@@ -270,6 +274,85 @@ class FakeFrame implements TimedFrame {
     this.closed = true;
   }
 }
+
+const FAKE_FORMAT: VideoFormat = {
+  codec: 'avc1.42c01f',
+  description: undefined,
+  width: 2,
+  height: 2,
+};
+
+/** A stream that hands out one sample a second, its own clock starting at zero. */
+function fakeRun(durationUs: number): Media {
+  let next = 0;
+  const video: TrackReader<VideoFormat> = {
+    format: FAKE_FORMAT,
+    read: async () => {
+      await Promise.resolve();
+      if (next * 1_000_000 >= durationUs) {
+        return [];
+      }
+      const sample = {
+        data: new Uint8Array(1),
+        timestampUs: next * 1_000_000,
+        durationUs: 1_000_000,
+        keyframe: true,
+      };
+      next += 1;
+      return [sample];
+    },
+  };
+  return { durationUs, video, audio: undefined, seek: () => undefined };
+}
+
+describe('RestartingMedia', () => {
+  it('reopens the stream on a seek and puts its samples back on the film clock', async () => {
+    const opened: number[] = [];
+    const media = await RestartingMedia.open(async (startUs) => {
+      await Promise.resolve();
+      opened.push(startUs);
+      return fakeRun(100_000_000 - startUs);
+    });
+    expect(media.durationUs).toBe(100_000_000);
+    expect((await media.video.read())[0]?.timestampUs).toBe(0);
+
+    media.seek(40_000_000);
+    expect((await media.video.read())[0]?.timestampUs).toBe(40_000_000);
+    expect((await media.video.read())[0]?.timestampUs).toBe(41_000_000);
+    expect(opened).toEqual([0, 40_000_000]);
+  });
+
+  it('only opens the last of several quick seeks', async () => {
+    const opened: number[] = [];
+    const media = await RestartingMedia.open(async (startUs) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      opened.push(startUs);
+      return fakeRun(100_000_000 - startUs);
+    });
+    media.seek(10_000_000);
+    media.seek(20_000_000);
+    media.seek(30_000_000);
+    expect((await media.video.read())[0]?.timestampUs).toBe(30_000_000);
+    expect(opened).toEqual([0, 30_000_000]);
+  });
+});
+
+describe('openWith', () => {
+  it('opens an address with the first opener that accepts it', async () => {
+    const special: MediaOpener = {
+      accepts: (url) => url.host === 'special.example',
+      open: async () => await Promise.resolve(fakeRun(1)),
+    };
+    const fallback: MediaOpener = {
+      accepts: () => true,
+      open: async () => await Promise.resolve(fakeRun(2)),
+    };
+    const open = openWith([special, fallback]);
+    expect((await open('https://special.example/a.mpd')).durationUs).toBe(1);
+    expect((await open('https://other.example/a.mpd')).durationUs).toBe(2);
+    await expect(openWith([special])('https://other.example/a')).rejects.toBeInstanceOf(VideoError);
+  });
+});
 
 describe('SteadyTime', () => {
   it('flows evenly through readings that arrive in steps', () => {

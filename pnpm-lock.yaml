@@ -254,6 +254,9 @@ importers:
 
   apps/probe:
     dependencies:
+      '@rideshotgun/real-debrid':
+        specifier: workspace:*
+        version: link:../../plugins/real-debrid
       '@rideshotgun/remote':
         specifier: workspace:*
         version: link:../../packages/remote
@@ -312,6 +315,19 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7))
+
+  plugins/real-debrid:
+    dependencies:
+      '@rideshotgun/video':
+        specifier: workspace:*
+        version: link:../../packages/video
+    devDependencies:
       typescript:
         specifier: ~6.0.3
         version: 6.0.3

@@ -2,6 +2,7 @@ import type { MediaClock } from '../clock/media-clock.js';
 import { WallClock } from '../clock/media-clock.js';
 import { toVideoError, VideoError } from '../errors.js';
 import type { Media } from '../source/media.js';
+import type { OpenMedia } from '../source/media-opener.js';
 import { openMedia } from '../source/open-media.js';
 import { AudioOutput } from './audio-output.js';
 import { CadenceMeter } from './cadence-meter.js';
@@ -78,7 +79,11 @@ export class WebCodecsEngine implements PlaybackEngine {
   private paintedCount = 0;
   private stallCount = 0;
 
-  constructor(private readonly src: string) {
+  constructor(
+    private readonly src: string,
+    /** How to turn `src` into media. Pass your own to teach the engine new kinds of address. */
+    private readonly open: OpenMedia = openMedia,
+  ) {
     // `desynchronized` lets the browser put the canvas on screen without waiting for the page.
     const context = this.view.getContext('2d', { alpha: false, desynchronized: true });
     if (!context) {
@@ -153,7 +158,7 @@ export class WebCodecsEngine implements PlaybackEngine {
     if (typeof VideoDecoder === 'undefined') {
       throw new VideoError('unsupported', 'This browser has no WebCodecs video decoder');
     }
-    const media = await openMedia(this.src);
+    const media = await this.open(this.src);
     const { format } = media.video;
     const config: VideoDecoderConfig = {
       codec: format.codec,

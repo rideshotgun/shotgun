@@ -1,6 +1,8 @@
+import { realDebridOpener } from '@rideshotgun/real-debrid';
 import { DriveStateMonitor } from '@rideshotgun/tesla';
 import type { DriveState } from '@rideshotgun/tesla';
-import type { CadenceReport, PlaybackStats } from '@rideshotgun/video';
+import { DEFAULT_MEDIA_OPENERS, NativeEngine, openWith, WebCodecsEngine } from '@rideshotgun/video';
+import type { CadenceReport, EngineFactory, PlaybackStats } from '@rideshotgun/video';
 import { ShotgunVideoElement } from '@rideshotgun/video/define';
 import { resumeRemoteSession } from './remote/resume-session.js';
 import { DriveStateView } from './ui/drive-state-view.js';
@@ -36,6 +38,13 @@ interface PlayerReport {
   readonly native: NativeReport;
 }
 
+/** The usual engines, with the WebCodecs one taught to open Real-Debrid streams. */
+const OPEN_MEDIA = openWith([realDebridOpener, ...DEFAULT_MEDIA_OPENERS]);
+const ENGINES: readonly EngineFactory[] = [
+  (src) => new WebCodecsEngine(src, OPEN_MEDIA),
+  (src) => new NativeEngine(src),
+];
+
 /** What the `cadence` command is asked to do. */
 interface CadenceRequest {
   readonly seconds: number;
@@ -62,7 +71,15 @@ class VideoDemo {
   private readonly driveState = new DriveStateMonitor();
 
   public async start(): Promise<void> {
+    this.shotgun.engines = ENGINES;
     const remote = resumeRemoteSession();
+    remote?.handle('seek', (args) => {
+      if (typeof args !== 'number' || !Number.isFinite(args)) {
+        throw new Error('Expected a time in seconds');
+      }
+      this.shotgun.currentTime = args;
+      return `seeking to ${String(args)} s`;
+    });
     remote?.handle('player', () => this.report());
     remote?.handle('load', (args) => {
       if (typeof args !== 'string' || args === '') {
