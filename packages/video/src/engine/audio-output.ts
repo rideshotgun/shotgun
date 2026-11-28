@@ -32,6 +32,7 @@ export class AudioOutput implements MediaClock {
   private started = false;
   private unlocked = false;
   private contextChange: Promise<void> = Promise.resolve();
+  private lastPositionS = 0;
   private closed = false;
   /** Media time `anchorMediaUs` plays at context time `anchorContextS`. */
   private anchorMediaUs = 0;
@@ -91,7 +92,7 @@ export class AudioOutput implements MediaClock {
     if (!this.started) {
       return this.stoppedAtUs;
     }
-    const elapsedS = this.context.currentTime - this.anchorContextS;
+    const elapsedS = this.hardwarePositionS() - this.anchorContextS;
     return this.anchorMediaUs + elapsedS * MICROSECONDS;
   }
 
@@ -204,6 +205,29 @@ export class AudioOutput implements MediaClock {
       this.decoder.close();
     }
     void this.context.close();
+  }
+
+  /**
+   * Where the audio hardware is on the context's timeline at this instant.
+   *
+   * The context's own `currentTime` only moves in steps, one block of audio at a time, which is far
+   * too coarse to place video frames by: they would bunch up and the picture would stutter. The
+   * browser also reports which sample was leaving the speakers at a known moment, so the position
+   * in between is that sample plus the time since. This also puts the picture in step with what is
+   * actually heard, not with what has merely been handed to the hardware.
+   */
+  private hardwarePositionS(): number {
+    let position = this.context.currentTime;
+    if (this.context.state === 'running') {
+      const { contextTime, performanceTime } = this.context.getOutputTimestamp();
+      if (contextTime !== undefined && performanceTime !== undefined && performanceTime > 0) {
+        const sinceReportS = (performance.now() - performanceTime) / 1000;
+        position = Math.min(position, contextTime + sinceReportS);
+      }
+    }
+    // Reports can wobble by a fraction of a millisecond; time must never run backwards.
+    this.lastPositionS = Math.max(this.lastPositionS, position);
+    return this.lastPositionS;
   }
 
   /**
