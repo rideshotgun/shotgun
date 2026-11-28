@@ -111,7 +111,11 @@ export class DriveStateMonitor {
     this.redrawTimer = window.setInterval(this.redraw, SOURCE_REDRAW_MS);
     this.sampleTimer = window.setInterval(this.takeSample, SAMPLE_INTERVAL_MS);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
-    await this.video.play();
+    try {
+      await this.video.play();
+    } catch {
+      // The browser refused to play it. Nothing can be measured, so the state stays `unknown`.
+    }
   }
 
   public stop(): void {

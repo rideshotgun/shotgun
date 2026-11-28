@@ -28,6 +28,7 @@ await monitor.start();
 - It reports `unknown` until the first measurement, and again whenever the tab is hidden, because a hidden
   tab stops playing video on its own.
 - In any browser that is not a car it reports `parked`.
+- If the browser refuses to play the test video at all, the state stays `unknown`.
 - It needs no permissions and uses no camera, microphone or location.
 
 `DriveStateTracker` is the timing logic on its own, without the DOM, if you already have a signal to feed
