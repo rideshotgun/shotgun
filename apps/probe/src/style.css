@@ -28,7 +28,7 @@ h2 {
 
 .monitor {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 320px minmax(0, 1fr);
   gap: 16px 24px;
   align-items: start;
 }
@@ -52,6 +52,11 @@ h2 {
   gap: 8px 24px;
   font-size: 28px;
   font-variant-numeric: tabular-nums;
+}
+
+.rates > div {
+  grid-column: 1 / -1;
+  font-size: 18px;
 }
 
 .verdict {
