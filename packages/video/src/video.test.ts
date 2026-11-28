@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { BytesFetcher } from './bytes/fetch-bytes.js';
 import { MemoryByteSource } from './bytes/memory-byte-source.js';
 import { parseManifest, segmentUrl } from './dash/manifest.js';
-import { DashSource } from './source/dash-source.js';
+import { DashMedia } from './source/dash-media.js';
 import { WallClock } from './clock/media-clock.js';
 import { FrameQueue } from './engine/frame-queue.js';
 import type { TimedFrame } from './engine/frame-queue.js';
@@ -164,20 +164,24 @@ describe('parseManifest', () => {
   });
 });
 
-describe('DashSource', () => {
-  it('reads the format from the setup segment and frames from the numbered ones', async () => {
-    const requested: string[] = [];
-    const source = await DashSource.open(
-      'https://media.test/show/manifest.mpd',
-      dashFixtureFetcher(requested),
-    );
-    expect(source.format).toMatchObject({ codec: 'avc1.64000a', width: 96, height: 64 });
-    expect(source.durationUs).toBe(2_000_000);
+describe('DashMedia', () => {
+  const MANIFEST = 'https://media.test/show/manifest.mpd';
 
-    const first = await source.read();
-    const second = await source.read();
-    expect(await source.read()).toEqual([]);
-    expect(requested).toEqual(['manifest.mpd', '0-0.m4s', '0-1.m4s', '0-2.m4s']);
+  it('reads the formats from the setup segments and frames from the numbered ones', async () => {
+    const requested: string[] = [];
+    const media = await DashMedia.open(MANIFEST, dashFixtureFetcher(requested));
+    expect(media.durationUs).toBe(2_000_000);
+    expect(media.video.format).toMatchObject({ codec: 'avc1.64000a', width: 96, height: 64 });
+    expect(media.audio?.format).toMatchObject({
+      codec: 'mp4a.40.2',
+      sampleRate: 44100,
+      channels: 1,
+    });
+    expect(requested.sort()).toEqual(['0-0.m4s', '1-0.m4s', 'manifest.mpd']);
+
+    const first = await media.video.read();
+    const second = await media.video.read();
+    expect(await media.video.read()).toEqual([]);
 
     // The same frames, sizes and times as the plain MP4 the stream was cut from.
     expect(first).toHaveLength(30);
@@ -190,16 +194,32 @@ describe('DashSource', () => {
     expect(second[0]).toMatchObject({ keyframe: true, timestampUs: 1_000_000 });
   });
 
-  it('starts from the segment that holds the time after a seek', async () => {
+  it('reads the sound track the same way', async () => {
+    const media = await DashMedia.open(MANIFEST, dashFixtureFetcher([]));
+    const blocks = [];
+    for (let batch = await media.audio?.read(); batch && batch.length > 0;) {
+      blocks.push(...batch);
+      batch = await media.audio?.read();
+    }
+    // Blocks of 1024 samples at 44.1 kHz. The first is the encoder's run-in and sits just before
+    // zero; the plain MP4 has one more at the very end, past the two seconds the manifest declares.
+    expect(blocks).toHaveLength(87);
+    expect(blocks.every((sample) => sample.keyframe)).toBe(true);
+    expect(blocks[0]?.timestampUs).toBe(-23_220);
+    expect(blocks[1]?.timestampUs).toBe(0);
+    expect(blocks[2]?.durationUs).toBe(23_220);
+  });
+
+  it('starts every track from the segment that holds the time after a seek', async () => {
     const requested: string[] = [];
-    const source = await DashSource.open(
-      'https://media.test/show/manifest.mpd',
-      dashFixtureFetcher(requested),
-    );
-    source.seek(1_400_000);
-    const samples = await source.read();
-    expect(requested.at(-1)).toBe('0-2.m4s');
-    expect(samples[0]?.timestampUs).toBe(1_000_000);
+    const media = await DashMedia.open(MANIFEST, dashFixtureFetcher(requested));
+    media.seek(1_400_000);
+    const video = await media.video.read();
+    const audio = await media.audio?.read();
+    expect(requested.slice(-2).sort()).toEqual(['0-2.m4s', '1-2.m4s']);
+    expect(video[0]?.timestampUs).toBe(1_000_000);
+    expect(audio?.[0]?.timestampUs).toBeGreaterThan(900_000);
+    expect(audio?.[0]?.timestampUs).toBeLessThan(1_000_000);
   });
 });
 

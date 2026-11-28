@@ -29,6 +29,8 @@ export interface PlaybackStats {
   readonly dropped: number;
   /** Times playback had to stop and wait for data. */
   readonly stalls: number;
+  /** `playing`: sound is on and keeping time. `muted`: there is sound, switched off. `none`: no sound track this engine can play. */
+  readonly sound: 'playing' | 'muted' | 'none';
 }
 
 /**

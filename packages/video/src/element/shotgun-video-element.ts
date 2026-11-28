@@ -178,7 +178,11 @@ export class ShotgunVideoElement extends HTMLElement {
       return;
     }
     if (this.autoplay || this.playRequested) {
-      await this.play();
+      try {
+        await this.play();
+      } catch {
+        // The browser refused to start with sound before a tap. It stays paused, as `<video>` would.
+      }
     }
   }
 

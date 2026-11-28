@@ -1,12 +1,13 @@
 import type { MediaClock } from '../clock/media-clock.js';
 import { WallClock } from '../clock/media-clock.js';
 import { toVideoError, VideoError } from '../errors.js';
-import type { EncodedSample } from '../mp4/mp4-demuxer.js';
-import { openVideoSource } from '../source/open-source.js';
-import type { VideoSource } from '../source/video-source.js';
+import type { Media } from '../source/media.js';
+import { openMedia } from '../source/open-media.js';
+import { AudioOutput } from './audio-output.js';
 import { EngineEvents } from './engine-events.js';
 import { FrameQueue } from './frame-queue.js';
 import type { EngineListener, PlaybackEngine, PlaybackStats } from './playback-engine.js';
+import { SampleBuffer } from './sample-buffer.js';
 
 const MICROSECONDS = 1_000_000;
 /** Frames kept decoded or inside the decoder. Decoded frames pin scarce GPU memory, so not many. */
@@ -15,6 +16,8 @@ const MAX_DECODE_AHEAD = 12;
 const FETCH_LOW_WATER = 90;
 /** Frames to have ready before the clock starts, so playback does not stutter straight away. */
 const START_FRAMES = 3;
+/** Sound to have queued before the clock starts. */
+const START_SOUND_US = 300_000;
 /** How far the picture may fall behind the clock before that counts as a stall. */
 const STALL_AFTER_US = 150_000;
 const TIME_UPDATE_MS = 250;
@@ -22,31 +25,31 @@ const TIME_UPDATE_MS = 250;
 const MAX_PAINT_GAP_MS = 500;
 
 /**
- * Plays an MP4 without a `<video>` element: fetches the compressed frames itself, decodes them with
- * WebCodecs and draws each one onto a canvas when the clock says it is due.
+ * Plays media without a `<video>` element: fetches the compressed frames itself, decodes them with
+ * WebCodecs and draws each one onto a canvas when the clock says it is due. With sound on, the audio
+ * hardware is that clock; muted, an ordinary timer is.
  */
 export class WebCodecsEngine implements PlaybackEngine {
   public readonly kind = 'webcodecs';
   public readonly view: HTMLCanvasElement = document.createElement('canvas');
   public loop = false;
-  public muted = true;
   private readonly events = new EngineEvents();
   private readonly frames = new FrameQueue<VideoFrame>();
-  private readonly clock: MediaClock = new WallClock();
+  private readonly timer = new WallClock();
   private readonly context: CanvasRenderingContext2D;
-  private source: VideoSource | undefined;
+  /** Whatever is keeping time right now: the sound, or the timer when muted or silent. */
+  private clock: MediaClock = this.timer;
+  private media: Media | undefined;
+  private video: SampleBuffer | undefined;
+  private sound: AudioOutput | undefined;
   private decoder: VideoDecoder | undefined;
   private config: VideoDecoderConfig | undefined;
   private failure: VideoError | undefined;
-  /** Compressed frames fetched and waiting for the decoder. */
-  private pending: EncodedSample[] = [];
-  private fetching = false;
-  /** The source has handed over its last frames. */
-  private sourceEnded = false;
+  private isMuted = true;
   private flushRequested = false;
   /** Every frame of the file has come out of the decoder. */
   private drained = false;
-  /** Bumped on every seek, so work started before it can tell it is stale. */
+  /** Bumped on every seek, so a flush started before it can tell it is stale. */
   private generation = 0;
   private wantsToPlay = false;
   private hasEnded = false;
@@ -90,25 +93,41 @@ export class WebCodecsEngine implements PlaybackEngine {
   }
 
   public get videoWidth(): number {
-    return this.source?.format.width ?? 0;
+    return this.media?.video.format.width ?? 0;
   }
 
   public get videoHeight(): number {
-    return this.source?.format.height ?? 0;
+    return this.media?.video.format.height ?? 0;
   }
 
   public get error(): VideoError | undefined {
     return this.failure;
   }
 
+  public get muted(): boolean {
+    return this.isMuted;
+  }
+
+  public set muted(value: boolean) {
+    if (value === this.isMuted) {
+      return;
+    }
+    this.isMuted = value;
+    this.keepTimeWith(value || !this.sound ? this.timer : this.sound);
+    if (this.clock === this.sound && this.wantsToPlay) {
+      void this.startSoundOrStayMuted(this.sound);
+    }
+  }
+
   public get stats(): PlaybackStats {
     return {
       engine: 'webcodecs',
-      codec: this.source?.format.codec ?? 'unknown',
+      codec: this.media?.video.format.codec ?? 'unknown',
       decoded: this.decodedCount,
       painted: this.paintedCount,
       dropped: this.frames.dropped,
       stalls: this.stallCount,
+      sound: this.sound ? (this.clock === this.sound ? 'playing' : 'muted') : 'none',
     };
   }
 
@@ -116,8 +135,8 @@ export class WebCodecsEngine implements PlaybackEngine {
     if (typeof VideoDecoder === 'undefined') {
       throw new VideoError('unsupported', 'This browser has no WebCodecs video decoder');
     }
-    const source = await openVideoSource(this.src);
-    const { format } = source;
+    const media = await openMedia(this.src);
+    const { format } = media.video;
     const config: VideoDecoderConfig = {
       codec: format.codec,
       codedWidth: format.width,
@@ -128,8 +147,17 @@ export class WebCodecsEngine implements PlaybackEngine {
     if (support.supported !== true) {
       throw new VideoError('unsupported', `This browser cannot decode ${format.codec}`);
     }
-    this.source = source;
+    const report = (error: VideoError): void => {
+      this.fail(error);
+    };
+    this.media = media;
     this.config = config;
+    this.video = new SampleBuffer(media.video, FETCH_LOW_WATER, report);
+    // A sound track this browser cannot decode is left out: the picture still plays, silently.
+    if (media.audio && (await AudioOutput.supports(media.audio.format))) {
+      this.sound = new AudioOutput(media.audio, report);
+    }
+    this.clock = this.isMuted || !this.sound ? this.timer : this.sound;
     this.view.width = format.width;
     this.view.height = format.height;
     this.decoder = new VideoDecoder({
@@ -148,11 +176,13 @@ export class WebCodecsEngine implements PlaybackEngine {
     if (this.hasEnded) {
       this.seek(0);
     }
+    if (this.clock === this.sound) {
+      await this.sound.unlock();
+    }
     if (!this.wantsToPlay) {
       this.wantsToPlay = true;
       this.events.emit('play');
     }
-    await Promise.resolve();
   }
 
   public pause(): void {
@@ -165,28 +195,27 @@ export class WebCodecsEngine implements PlaybackEngine {
   }
 
   public seek(seconds: number): void {
-    const { source, decoder, config } = this;
-    if (!source || !decoder || !config || this.failure) {
+    const { media, video, decoder, config } = this;
+    if (!media || !video || !decoder || !config || this.failure) {
       return;
     }
     const targetUs = Math.min(Math.max(seconds * MICROSECONDS, 0), this.durationUs);
     this.generation += 1;
-    this.pending = [];
     this.frames.clear();
-    this.fetching = false;
-    this.sourceEnded = false;
     this.flushRequested = false;
     this.drained = false;
     this.hasEnded = false;
     decoder.reset();
     decoder.configure(config);
-    source.seek(targetUs);
+    media.seek(targetUs);
+    video.reset();
     this.dropBeforeUs = targetUs;
     this.needsPaint = true;
     this.seeking = true;
     // The clock stays stopped until the picture at the new position is ready.
     this.clock.stop();
-    this.clock.seek(targetUs);
+    this.timer.seek(targetUs);
+    this.sound?.seek(targetUs);
     this.events.emit('seeking');
   }
 
@@ -201,7 +230,8 @@ export class WebCodecsEngine implements PlaybackEngine {
     this.generation += 1;
     this.clock.stop();
     this.frames.clear();
-    this.pending = [];
+    this.video?.reset();
+    this.sound?.destroy();
     this.events.clear();
     if (this.decoder && this.decoder.state !== 'closed') {
       this.decoder.close();
@@ -209,7 +239,37 @@ export class WebCodecsEngine implements PlaybackEngine {
   }
 
   private get durationUs(): number {
-    return this.source?.durationUs ?? 0;
+    return this.media?.durationUs ?? 0;
+  }
+
+  /** Sound switched on while playing: if the browser will not allow it yet, carry on without. */
+  private async startSoundOrStayMuted(sound: AudioOutput): Promise<void> {
+    try {
+      await sound.unlock();
+    } catch {
+      this.muted = true;
+    }
+  }
+
+  /** Hands timekeeping to another clock at the current position, running or not as before. */
+  private keepTimeWith(next: MediaClock): void {
+    if (next === this.clock) {
+      return;
+    }
+    const wasRunning = this.clock.running;
+    const timeUs = this.clock.timeUs;
+    this.clock.stop();
+    this.clock = next;
+    if (next === this.timer) {
+      this.timer.seek(timeUs);
+      if (wasRunning) {
+        this.timer.start();
+      }
+    } else if (timeUs > 0) {
+      // The sound track has not been read up to here, so everything is positioned afresh. Playback
+      // picks up by itself once picture and sound are ready again.
+      this.seek(timeUs / MICROSECONDS);
+    }
   }
 
   private readonly tick = (nowMs: number): void => {
@@ -218,10 +278,13 @@ export class WebCodecsEngine implements PlaybackEngine {
       return;
     }
     if (this.clock.running && nowMs - this.lastTickMs > MAX_PAINT_GAP_MS) {
-      this.clock.seek(this.lastClockUs);
+      this.resumeAfterGap();
     }
     this.lastTickMs = nowMs;
     this.feedDecoder();
+    if (this.clock === this.sound) {
+      this.sound.feed();
+    }
     const timeUs = this.clock.timeUs;
     this.lastClockUs = timeUs;
     this.paint(timeUs);
@@ -233,21 +296,24 @@ export class WebCodecsEngine implements PlaybackEngine {
     }
   };
 
-  /** Keeps compressed frames flowing: network → `pending` → decoder, never more than needed. */
+  /** The page was hidden and nothing was drawn for a while: pick up from the last picture shown. */
+  private resumeAfterGap(): void {
+    if (this.clock === this.timer) {
+      this.timer.seek(this.lastClockUs);
+    } else {
+      this.seek(this.lastClockUs / MICROSECONDS);
+    }
+  }
+
+  /** Keeps compressed frames flowing: network → buffer → decoder, never more than needed. */
   private feedDecoder(): void {
-    const { source, decoder } = this;
-    if (!source || !decoder) {
+    const { video, decoder } = this;
+    if (!video || !decoder) {
       return;
     }
-    const moreToFetch = !this.sourceEnded;
-    if (moreToFetch && !this.fetching && this.pending.length < FETCH_LOW_WATER) {
-      void this.fetchMore(source);
-    }
-    while (
-      this.pending.length > 0 &&
-      decoder.decodeQueueSize + this.frames.length < MAX_DECODE_AHEAD
-    ) {
-      const sample = this.pending.shift();
+    video.refill();
+    while (video.length > 0 && decoder.decodeQueueSize + this.frames.length < MAX_DECODE_AHEAD) {
+      const sample = video.shift();
       if (!sample) {
         break;
       }
@@ -260,27 +326,9 @@ export class WebCodecsEngine implements PlaybackEngine {
         }),
       );
     }
-    if (!moreToFetch && !this.fetching && this.pending.length === 0 && !this.flushRequested) {
+    if (video.exhausted && !this.flushRequested) {
       this.flushRequested = true;
       void this.drain(decoder);
-    }
-  }
-
-  private async fetchMore(source: VideoSource): Promise<void> {
-    const generation = this.generation;
-    this.fetching = true;
-    try {
-      const samples = await source.read();
-      if (generation !== this.generation) {
-        return;
-      }
-      this.pending.push(...samples);
-      this.sourceEnded = samples.length === 0;
-      this.fetching = false;
-    } catch (error: unknown) {
-      if (generation === this.generation) {
-        this.fail(toVideoError(error, 'network'));
-      }
     }
   }
 
@@ -307,16 +355,26 @@ export class WebCodecsEngine implements PlaybackEngine {
     this.frames.push(frame);
   }
 
-  /** Starts the clock when there is picture to show, and stops it when the picture runs out. */
+  /** Starts the clock when there is something to show and hear, and stops it when either runs out. */
   private runClock(): void {
-    const ready = this.frames.length >= START_FRAMES || this.drained;
-    if (this.wantsToPlay && !this.clock.running && !this.hasEnded && ready) {
-      this.clock.start();
-      this.events.emit('playing');
+    const timeUs = this.clock.timeUs;
+    const sound = this.clock === this.sound ? this.sound : undefined;
+    if (this.wantsToPlay && !this.clock.running && !this.hasEnded) {
+      const pictureReady = this.frames.length >= START_FRAMES || this.drained;
+      const soundReady = sound?.hasQueued(timeUs, START_SOUND_US) ?? true;
+      if (pictureReady && soundReady) {
+        this.clock.start();
+        this.events.emit('playing');
+      }
       return;
     }
-    const starved = this.frames.length === 0 && !this.drained;
-    if (this.clock.running && starved && this.clock.timeUs - this.paintedUntilUs > STALL_AFTER_US) {
+    if (!this.clock.running) {
+      return;
+    }
+    const pictureStarved =
+      this.frames.length === 0 && !this.drained && timeUs - this.paintedUntilUs > STALL_AFTER_US;
+    const soundStarved = sound !== undefined && !sound.hasQueued(timeUs, 0);
+    if (pictureStarved || soundStarved) {
       this.clock.stop();
       this.stallCount += 1;
       this.events.emit('waiting');
@@ -344,7 +402,7 @@ export class WebCodecsEngine implements PlaybackEngine {
   }
 
   private finishIfDone(timeUs: number): void {
-    const shownEverything = this.drained && this.frames.length === 0 && this.pending.length === 0;
+    const shownEverything = this.drained && this.frames.length === 0;
     if (!shownEverything || !this.clock.running || timeUs < this.durationUs) {
       return;
     }
@@ -353,7 +411,7 @@ export class WebCodecsEngine implements PlaybackEngine {
       return;
     }
     this.clock.stop();
-    this.clock.seek(this.durationUs);
+    this.timer.seek(this.durationUs);
     this.hasEnded = true;
     this.wantsToPlay = false;
     this.events.emit('ended');

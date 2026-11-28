@@ -75,6 +75,12 @@ class VideoDemo {
     requireElement('skip', HTMLElement).addEventListener('click', () => {
       this.seekBoth(SKIP_TO_SECONDS);
     });
+    const sound = requireElement('sound', HTMLButtonElement);
+    sound.addEventListener('click', () => {
+      // Only ours gets sound, so what is heard is the player under test.
+      this.shotgun.muted = !this.shotgun.muted;
+      sound.textContent = this.shotgun.muted ? 'Sound on' : 'Sound off';
+    });
     window.setInterval(() => {
       this.render();
     }, STATS_INTERVAL_MS);
@@ -133,7 +139,7 @@ class VideoDemo {
       const { stats } = shotgun;
       this.shotgunStats.textContent =
         `${shotgun.engine ?? '?'} · ${shotgun.currentTime.toFixed(1)} s · ` +
-        `${stats.painted} drawn, ${stats.dropped} dropped, ${stats.stalls} stalls`;
+        `${stats.painted} drawn, ${stats.dropped} dropped, ${stats.stalls} stalls, sound ${stats.sound}`;
     }
     this.nativeStats.textContent =
       `${native.currentTime.toFixed(1)} s · ` +
