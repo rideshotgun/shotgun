@@ -257,6 +257,9 @@ importers:
       '@rideshotgun/remote':
         specifier: workspace:*
         version: link:../../packages/remote
+      '@rideshotgun/tesla':
+        specifier: workspace:*
+        version: link:../../packages/tesla
     devDependencies:
       typescript:
         specifier: ~6.0.3
@@ -288,6 +291,15 @@ importers:
       ws:
         specifier: ^8.18.0
         version: 8.23.1
+
+  packages/tesla:
+    devDependencies:
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7))
 
 packages:
 

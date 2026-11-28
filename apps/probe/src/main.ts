@@ -6,6 +6,8 @@ import {
   RemoteDevice,
   saveSessionCode,
 } from '@rideshotgun/remote';
+import { DriveStateMonitor } from '@rideshotgun/tesla';
+import type { DriveState } from '@rideshotgun/tesla';
 import { FreezeMonitor } from './monitor/freeze-monitor.js';
 import type { MonitorSample } from './monitor/freeze-monitor.js';
 import { DecodeBenchmarkProbe } from './probes/decode-benchmark-probe.js';
@@ -14,11 +16,13 @@ import { GraphicsProbe } from './probes/graphics-probe.js';
 import { MediaSourceProbe } from './probes/media-source-probe.js';
 import type { Probe, ProbeReportEntry } from './probes/probe.js';
 import { runProbes } from './probes/probe.js';
+import { TeslaProbe } from './probes/tesla-probe.js';
 import { TransportProbe } from './probes/transport-probe.js';
 import { WebCodecsProbe } from './probes/webcodecs-probe.js';
 import { currentBundle, watchForNewBuild } from './remote/auto-reload.js';
 import { relayTransport } from './remote/relay.js';
 import { SampleReporter } from './remote/sample-reporter.js';
+import { DriveStateView } from './ui/drive-state-view.js';
 import { MonitorView } from './ui/monitor-view.js';
 import { RemoteView } from './ui/remote-view.js';
 import { ResultsView } from './ui/results-view.js';
@@ -30,6 +34,7 @@ interface ProbeReport {
 
 const PROBES: readonly Probe[] = [
   new EnvironmentProbe(),
+  new TeslaProbe(),
   new WebCodecsProbe(),
   new MediaSourceProbe(),
   new DecodeBenchmarkProbe(),
@@ -43,6 +48,7 @@ class RemoteReporting {
   private readonly entries: ProbeReportEntry[] = [];
   private device: RemoteDevice | undefined;
   private reporter: SampleReporter | undefined;
+  private driveState: DriveState = 'unknown';
 
   constructor(root: HTMLElement) {
     this.view = new RemoteView(root, {
@@ -73,6 +79,11 @@ class RemoteReporting {
     this.reporter?.report(sample);
   }
 
+  public setDriveState(state: DriveState): void {
+    this.driveState = state;
+    this.device?.emit('drive-state', state);
+  }
+
   private activate(code: string): void {
     const label = currentBundle();
     const transport = relayTransport();
@@ -81,6 +92,7 @@ class RemoteReporting {
     );
     // The person in the car turned this on, so the helper gets a full console.
     registerStandardCommands(device, { allowEval: true });
+    device.handle('drive-state', () => this.driveState);
     device.start();
     this.device = device;
     this.reporter = new SampleReporter(device);
@@ -88,6 +100,7 @@ class RemoteReporting {
     for (const entry of this.entries) {
       device.emit('probe', entry);
     }
+    device.emit('drive-state', this.driveState);
   }
 
   private deactivate(): void {
@@ -101,6 +114,14 @@ class RemoteReporting {
 
 async function main(): Promise<void> {
   const remote = new RemoteReporting(requireElement('remote'));
+
+  const driveStateView = new DriveStateView(requireElement('drive-state'));
+  const driveState = new DriveStateMonitor();
+  driveState.onChange((state) => {
+    driveStateView.show(state);
+    remote.setDriveState(state);
+  });
+  await driveState.start();
 
   const monitorView = new MonitorView(requireElement('monitor'));
   const monitor = new FreezeMonitor(monitorView.stages);

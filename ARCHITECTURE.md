@@ -16,6 +16,8 @@ car's browser no matter what the browser allows.
 | Package                 | Role                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------- |
 | `@rideshotgun/core`     | Plugin contracts only: interfaces, error types, type guards. No runtime dependencies. |
+| `@rideshotgun/remote`   | Remote console for the car's browser: logs, commands, events over a relay.            |
+| `@rideshotgun/tesla`    | Car-browser utilities: Park/Drive detection, Tesla detection, codec checks.           |
 | `@rideshotgun/server`   | NestJS. Loads plugins, resolves items, runs the remux pipeline. _(next)_              |
 | `@rideshotgun/player`   | Browser renderer chain, fMP4 demuxer, audio-master clock. _(next)_                    |
 | `@rideshotgun/plugin-*` | First-party source plugins. _(next)_                                                  |

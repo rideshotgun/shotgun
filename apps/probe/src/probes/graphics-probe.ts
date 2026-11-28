@@ -1,3 +1,4 @@
+import { describeGraphics } from '@rideshotgun/tesla';
 import type { Probe, ProbeResult } from './probe.js';
 
 /** GPU identity and WebGL limits, for the 3D side of things. */
@@ -5,30 +6,27 @@ export class GraphicsProbe implements Probe {
   public readonly id = 'graphics';
   public readonly label = 'WebGL / GPU';
 
-  public run(): ProbeResult {
-    const canvas = document.createElement('canvas');
-    const gl2 = canvas.getContext('webgl2');
-    const gl = gl2 ?? canvas.getContext('webgl');
-    if (!gl) {
+  public async run(): Promise<ProbeResult> {
+    const graphics = describeGraphics();
+    if (graphics.webgl === 'none') {
       return { status: 'fail', summary: 'No WebGL context' };
     }
-    const debug = gl.getExtension('WEBGL_debug_renderer_info');
-    const renderer = debug
-      ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL))
-      : String(gl.getParameter(gl.RENDERER));
-    const vendor = debug
-      ? String(gl.getParameter(debug.UNMASKED_VENDOR_WEBGL))
-      : String(gl.getParameter(gl.VENDOR));
     return {
       status: 'pass',
-      summary: `${gl2 ? 'WebGL 2' : 'WebGL 1'}: ${renderer}`,
-      details: {
-        webgl2: gl2 !== null,
-        vendor,
-        renderer,
-        maxTextureSize: Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)),
-        webgpu: 'gpu' in navigator,
-      },
+      summary: `${graphics.webgl === 'webgl2' ? 'WebGL 2' : 'WebGL 1'}: ${graphics.renderer}`,
+      details: { ...graphics, webgpu: await webGpuUsable() },
     };
+  }
+}
+
+/** The API being present says nothing: the car exposes it but hands out no adapter. */
+async function webGpuUsable(): Promise<boolean> {
+  if (!('gpu' in navigator)) {
+    return false;
+  }
+  try {
+    return (await navigator.gpu.requestAdapter()) !== null;
+  } catch {
+    return false;
   }
 }
