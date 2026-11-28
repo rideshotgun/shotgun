@@ -2,6 +2,13 @@ import type { SampleTable } from './sample-table.js';
 
 interface TrackBase {
   readonly id: number;
+  /** Ticks per second for this track's times. */
+  readonly timescale: number;
+  /**
+   * The media time, in ticks, that plays at the very start (from the track's edit list). Streams with
+   * reordered frames or audio priming start a little after zero.
+   */
+  readonly startTicks: number;
   /** RFC 6381 codec string, e.g. `avc1.64001f`. */
   readonly codec: string;
   /** Decoder setup bytes (`avcC`, `hvcC`, AudioSpecificConfig…) for codecs that need them. */

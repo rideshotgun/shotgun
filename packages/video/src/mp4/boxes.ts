@@ -81,15 +81,16 @@ export function payload(bytes: Uint8Array, box: Box): Uint8Array {
   return bytes.subarray(box.payloadStart, box.end);
 }
 
-/** A reader positioned after the version and flags that start every "full" box. */
+/** The version and flags that start every "full" box, and a reader positioned after them. */
 export function fullBoxReader(bytes: Uint8Array, box: Box): FullBoxReader {
   const reader = new ByteReader(bytes, box.payloadStart);
   const version = reader.u8();
-  reader.skip(3);
-  return { version, reader };
+  const flags = (reader.u8() << 16) | reader.u16();
+  return { version, flags, reader };
 }
 
 export interface FullBoxReader {
   readonly version: number;
+  readonly flags: number;
   readonly reader: ByteReader;
 }

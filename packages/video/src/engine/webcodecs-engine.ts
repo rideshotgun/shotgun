@@ -1,10 +1,9 @@
-import { HttpByteSource } from '../bytes/http-byte-source.js';
 import type { MediaClock } from '../clock/media-clock.js';
 import { WallClock } from '../clock/media-clock.js';
 import { toVideoError, VideoError } from '../errors.js';
-import type { VideoTrack } from '../mp4/movie.js';
 import type { EncodedSample } from '../mp4/mp4-demuxer.js';
-import { Mp4Demuxer } from '../mp4/mp4-demuxer.js';
+import { openVideoSource } from '../source/open-source.js';
+import type { VideoSource } from '../source/video-source.js';
 import { EngineEvents } from './engine-events.js';
 import { FrameQueue } from './frame-queue.js';
 import type { EngineListener, PlaybackEngine, PlaybackStats } from './playback-engine.js';
@@ -12,9 +11,8 @@ import type { EngineListener, PlaybackEngine, PlaybackStats } from './playback-e
 const MICROSECONDS = 1_000_000;
 /** Frames kept decoded or inside the decoder. Decoded frames pin scarce GPU memory, so not many. */
 const MAX_DECODE_AHEAD = 12;
-/** Fetch more once fewer than this many compressed frames are waiting. */
-const FETCH_LOW_WATER = 45;
-const FETCH_LIMITS = { maxSamples: 90, maxBytes: 8 * 1024 * 1024 };
+/** Fetch more once fewer than this many compressed frames are waiting: three or four seconds' worth. */
+const FETCH_LOW_WATER = 90;
 /** Frames to have ready before the clock starts, so playback does not stutter straight away. */
 const START_FRAMES = 3;
 /** How far the picture may fall behind the clock before that counts as a stall. */
@@ -36,16 +34,15 @@ export class WebCodecsEngine implements PlaybackEngine {
   private readonly frames = new FrameQueue<VideoFrame>();
   private readonly clock: MediaClock = new WallClock();
   private readonly context: CanvasRenderingContext2D;
-  private demuxer: Mp4Demuxer | undefined;
-  private track: VideoTrack | undefined;
+  private source: VideoSource | undefined;
   private decoder: VideoDecoder | undefined;
   private config: VideoDecoderConfig | undefined;
   private failure: VideoError | undefined;
   /** Compressed frames fetched and waiting for the decoder. */
   private pending: EncodedSample[] = [];
-  /** The next sample to fetch. */
-  private fetchCursor = 0;
   private fetching = false;
+  /** The source has handed over its last frames. */
+  private sourceEnded = false;
   private flushRequested = false;
   /** Every frame of the file has come out of the decoder. */
   private drained = false;
@@ -93,11 +90,11 @@ export class WebCodecsEngine implements PlaybackEngine {
   }
 
   public get videoWidth(): number {
-    return this.track?.width ?? 0;
+    return this.source?.format.width ?? 0;
   }
 
   public get videoHeight(): number {
-    return this.track?.height ?? 0;
+    return this.source?.format.height ?? 0;
   }
 
   public get error(): VideoError | undefined {
@@ -107,7 +104,7 @@ export class WebCodecsEngine implements PlaybackEngine {
   public get stats(): PlaybackStats {
     return {
       engine: 'webcodecs',
-      codec: this.track?.codec ?? 'unknown',
+      codec: this.source?.format.codec ?? 'unknown',
       decoded: this.decodedCount,
       painted: this.paintedCount,
       dropped: this.frames.dropped,
@@ -119,25 +116,22 @@ export class WebCodecsEngine implements PlaybackEngine {
     if (typeof VideoDecoder === 'undefined') {
       throw new VideoError('unsupported', 'This browser has no WebCodecs video decoder');
     }
-    this.demuxer = await Mp4Demuxer.open(new HttpByteSource(this.src));
-    const track = this.demuxer.movie.video[0];
-    if (!track) {
-      throw new VideoError('unsupported', 'No video track in a codec this player knows');
-    }
+    const source = await openVideoSource(this.src);
+    const { format } = source;
     const config: VideoDecoderConfig = {
-      codec: track.codec,
-      codedWidth: track.width,
-      codedHeight: track.height,
-      ...(track.description ? { description: track.description } : {}),
+      codec: format.codec,
+      codedWidth: format.width,
+      codedHeight: format.height,
+      ...(format.description ? { description: format.description } : {}),
     };
     const support = await VideoDecoder.isConfigSupported(config);
     if (support.supported !== true) {
-      throw new VideoError('unsupported', `This browser cannot decode ${track.codec}`);
+      throw new VideoError('unsupported', `This browser cannot decode ${format.codec}`);
     }
-    this.track = track;
+    this.source = source;
     this.config = config;
-    this.view.width = track.width;
-    this.view.height = track.height;
+    this.view.width = format.width;
+    this.view.height = format.height;
     this.decoder = new VideoDecoder({
       output: (frame) => {
         this.onFrame(frame);
@@ -171,8 +165,8 @@ export class WebCodecsEngine implements PlaybackEngine {
   }
 
   public seek(seconds: number): void {
-    const { track, decoder, config } = this;
-    if (!track || !decoder || !config || this.failure) {
+    const { source, decoder, config } = this;
+    if (!source || !decoder || !config || this.failure) {
       return;
     }
     const targetUs = Math.min(Math.max(seconds * MICROSECONDS, 0), this.durationUs);
@@ -180,12 +174,13 @@ export class WebCodecsEngine implements PlaybackEngine {
     this.pending = [];
     this.frames.clear();
     this.fetching = false;
+    this.sourceEnded = false;
     this.flushRequested = false;
     this.drained = false;
     this.hasEnded = false;
     decoder.reset();
     decoder.configure(config);
-    this.fetchCursor = track.samples.keyframeFor(targetUs);
+    source.seek(targetUs);
     this.dropBeforeUs = targetUs;
     this.needsPaint = true;
     this.seeking = true;
@@ -214,7 +209,7 @@ export class WebCodecsEngine implements PlaybackEngine {
   }
 
   private get durationUs(): number {
-    return this.track?.samples.endUs ?? 0;
+    return this.source?.durationUs ?? 0;
   }
 
   private readonly tick = (nowMs: number): void => {
@@ -240,13 +235,13 @@ export class WebCodecsEngine implements PlaybackEngine {
 
   /** Keeps compressed frames flowing: network → `pending` → decoder, never more than needed. */
   private feedDecoder(): void {
-    const { track, decoder } = this;
-    if (!track || !decoder) {
+    const { source, decoder } = this;
+    if (!source || !decoder) {
       return;
     }
-    const moreToFetch = this.fetchCursor < track.samples.count;
+    const moreToFetch = !this.sourceEnded;
     if (moreToFetch && !this.fetching && this.pending.length < FETCH_LOW_WATER) {
-      void this.fetchMore(track);
+      void this.fetchMore(source);
     }
     while (
       this.pending.length > 0 &&
@@ -271,17 +266,16 @@ export class WebCodecsEngine implements PlaybackEngine {
     }
   }
 
-  private async fetchMore(track: VideoTrack): Promise<void> {
+  private async fetchMore(source: VideoSource): Promise<void> {
     const generation = this.generation;
-    const from = this.fetchCursor;
     this.fetching = true;
     try {
-      const samples = (await this.demuxer?.readSamples(track, from, FETCH_LIMITS)) ?? [];
+      const samples = await source.read();
       if (generation !== this.generation) {
         return;
       }
       this.pending.push(...samples);
-      this.fetchCursor = from + samples.length;
+      this.sourceEnded = samples.length === 0;
       this.fetching = false;
     } catch (error: unknown) {
       if (generation === this.generation) {

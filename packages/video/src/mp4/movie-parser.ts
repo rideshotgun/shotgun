@@ -32,6 +32,7 @@ function parseTrack(bytes: Uint8Array, trak: Box): VideoTrack | AudioTrack | und
   const id = readTrackId(bytes, requireChild(bytes, trak, 'tkhd'));
   const mdia = requireChild(bytes, trak, 'mdia');
   const timescale = readTimescale(bytes, requireChild(bytes, mdia, 'mdhd'));
+  const startTicks = readStartTicks(bytes, trak);
   const handler = readHandler(bytes, requireChild(bytes, mdia, 'hdlr'));
   const stbl = requireChild(bytes, requireChild(bytes, mdia, 'minf'), 'stbl');
   const stsd = requireChild(bytes, stbl, 'stsd');
@@ -39,13 +40,27 @@ function parseTrack(bytes: Uint8Array, trak: Box): VideoTrack | AudioTrack | und
   if (handler === 'vide') {
     const entry = parseVideoEntry(bytes, stsd);
     return entry
-      ? { kind: 'video', id, ...entry, samples: parseSampleTable(bytes, stbl, timescale) }
+      ? {
+          kind: 'video',
+          id,
+          timescale,
+          startTicks,
+          ...entry,
+          samples: parseSampleTable(bytes, stbl, timescale),
+        }
       : undefined;
   }
   if (handler === 'soun') {
     const entry = parseAudioEntry(bytes, stsd);
     return entry
-      ? { kind: 'audio', id, ...entry, samples: parseSampleTable(bytes, stbl, timescale) }
+      ? {
+          kind: 'audio',
+          id,
+          timescale,
+          startTicks,
+          ...entry,
+          samples: parseSampleTable(bytes, stbl, timescale),
+        }
       : undefined;
   }
   return undefined;
@@ -65,6 +80,34 @@ function readTimescale(bytes: Uint8Array, mdhd: Box): number {
     throw new VideoError('malformed', 'MP4 track has no timescale');
   }
   return timescale;
+}
+
+/** Where presentation starts in the media, from the first real entry of the edit list. */
+function readStartTicks(bytes: Uint8Array, trak: Box): number {
+  const edts = child(bytes, trak, 'edts');
+  const elst = edts ? child(bytes, edts, 'elst') : undefined;
+  if (!elst) {
+    return 0;
+  }
+  const { version, reader } = fullBoxReader(bytes, elst);
+  for (let entries = reader.u32(); entries > 0; entries--) {
+    let mediaTime: number;
+    if (version === 1) {
+      reader.skip(8);
+      const high = reader.i32();
+      const low = reader.u32();
+      mediaTime = high < 0 ? -1 : high * 2 ** 32 + low;
+    } else {
+      reader.skip(4);
+      mediaTime = reader.i32();
+    }
+    reader.skip(4);
+    // An entry with no media time is a gap, not a starting point.
+    if (mediaTime >= 0) {
+      return mediaTime;
+    }
+  }
+  return 0;
 }
 
 function readHandler(bytes: Uint8Array, hdlr: Box): string {

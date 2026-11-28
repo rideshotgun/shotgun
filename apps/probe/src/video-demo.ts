@@ -45,6 +45,18 @@ class VideoDemo {
   public async start(): Promise<void> {
     const remote = resumeRemoteSession();
     remote?.handle('player', () => this.report());
+    remote?.handle('load', (args) => {
+      if (typeof args !== 'string' || args === '') {
+        throw new Error('Expected an address to play');
+      }
+      this.load(args);
+      return 'loading';
+    });
+    // `?src=` plays any address in place of the built-in test clip.
+    const custom = new URLSearchParams(location.search).get('src');
+    if (custom !== null && custom !== '') {
+      this.load(custom);
+    }
     this.shotgun.addEventListener('error', () => {
       remote?.emit('player-error', this.report().shotgun);
     });
@@ -91,6 +103,11 @@ class VideoDemo {
         dropped: quality.droppedVideoFrames,
       },
     };
+  }
+
+  private load(url: string): void {
+    this.shotgun.src = url;
+    this.native.src = url;
   }
 
   private async togglePlayback(): Promise<void> {

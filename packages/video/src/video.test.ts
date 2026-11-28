@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
+import type { BytesFetcher } from './bytes/fetch-bytes.js';
 import { MemoryByteSource } from './bytes/memory-byte-source.js';
+import { parseManifest, segmentUrl } from './dash/manifest.js';
+import { DashSource } from './source/dash-source.js';
 import { WallClock } from './clock/media-clock.js';
 import { FrameQueue } from './engine/frame-queue.js';
 import type { TimedFrame } from './engine/frame-queue.js';
@@ -92,6 +95,111 @@ describe('Mp4Demuxer', () => {
     });
     const junk = new MemoryByteSource(new TextEncoder().encode('<!doctype html><html></html>'));
     await expect(Mp4Demuxer.open(junk)).rejects.toBeInstanceOf(VideoError);
+  });
+});
+
+async function fixtureBytes(name: string): Promise<Uint8Array> {
+  return new Uint8Array(await readFile(new URL(`./testing/fixtures/${name}`, import.meta.url)));
+}
+
+/** Serves the DASH fixture the way a web server would, and remembers what was asked for. */
+function dashFixtureFetcher(requested: string[]): BytesFetcher {
+  return async (url) => {
+    requested.push(url.replace('https://media.test/show/', ''));
+    return await fixtureBytes(`dash/${url.replace('https://media.test/show/', '')}`);
+  };
+}
+
+describe('parseManifest', () => {
+  // The shape a transcoding server sends: absolute addresses, one video and one audio track.
+  const xml = `<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT2H4M18S">
+<Period start="PT0S" duration="PT2H4M18S">
+  <AdaptationSet contentType="video" segmentAlignment="true">
+    <Representation id="video" mimeType="video/mp4" codecs="avc1.42001f" bandwidth="0">
+      <SegmentTemplate timescale="1" duration="5" initialization="https://cdn.test/t/abc/$RepresentationID$-0.m4s" media="https://cdn.test/t/abc/$RepresentationID$-$Number$.m4s" startNumber="1"/>
+    </Representation>
+  </AdaptationSet>
+  <AdaptationSet contentType="audio" segmentAlignment="true">
+    <Representation id="audio" mimeType="audio/mp4" codecs="mp4a.40.2" audioSamplingRate="44100">
+      <AudioChannelConfiguration schemeIdUri="urn:x" value="2"/>
+      <SegmentTemplate timescale="1" duration="5" initialization="https://cdn.test/t/abc/$RepresentationID$-0.m4s" media="https://cdn.test/t/abc/$RepresentationID$-$Number$.m4s" startNumber="1"/>
+    </Representation>
+  </AdaptationSet>
+</Period>
+</MPD>`;
+
+  it('reads the duration and where each track keeps its segments', () => {
+    const manifest = parseManifest(xml, 'https://cdn.test/t/abc/full.mpd');
+    expect(manifest.durationUs).toBe((2 * 3600 + 4 * 60 + 18) * 1_000_000);
+    expect(manifest.video).toMatchObject({
+      id: 'video',
+      codecs: 'avc1.42001f',
+      initUrl: 'https://cdn.test/t/abc/video-0.m4s',
+      startNumber: 1,
+      segmentDurationUs: 5_000_000,
+    });
+    expect(manifest.audio?.initUrl).toBe('https://cdn.test/t/abc/audio-0.m4s');
+    const video = manifest.video;
+    expect(video && segmentUrl(video, 7)).toBe('https://cdn.test/t/abc/video-7.m4s');
+  });
+
+  it('resolves relative addresses and padded segment numbers', async () => {
+    const text = new TextDecoder().decode(await fixtureBytes('dash/manifest.mpd'));
+    const manifest = parseManifest(
+      text.replace('$RepresentationID$-$Number$.m4s', 'seg/$Number%05d$.m4s'),
+      'https://media.test/show/manifest.mpd',
+    );
+    expect(manifest.durationUs).toBe(2_000_000);
+    expect(manifest.video?.initUrl).toBe('https://media.test/show/0-0.m4s');
+    expect(manifest.video?.segmentDurationUs).toBe(1_000_000);
+    const video = manifest.video;
+    expect(video && segmentUrl(video, 12)).toBe('https://media.test/show/seg/00012.m4s');
+  });
+
+  it('says so when the manifest is something it cannot play', () => {
+    expect(() => parseManifest('<html></html>', 'https://x.test/a.mpd')).toThrow(VideoError);
+    const timeline = xml.replaceAll(' duration="5"', '');
+    expect(() => parseManifest(timeline, 'https://x.test/a.mpd')).toThrow(/numbered segments/);
+  });
+});
+
+describe('DashSource', () => {
+  it('reads the format from the setup segment and frames from the numbered ones', async () => {
+    const requested: string[] = [];
+    const source = await DashSource.open(
+      'https://media.test/show/manifest.mpd',
+      dashFixtureFetcher(requested),
+    );
+    expect(source.format).toMatchObject({ codec: 'avc1.64000a', width: 96, height: 64 });
+    expect(source.durationUs).toBe(2_000_000);
+
+    const first = await source.read();
+    const second = await source.read();
+    expect(await source.read()).toEqual([]);
+    expect(requested).toEqual(['manifest.mpd', '0-0.m4s', '0-1.m4s', '0-2.m4s']);
+
+    // The same frames, sizes and times as the plain MP4 the stream was cut from.
+    expect(first).toHaveLength(30);
+    expect(second).toHaveLength(30);
+    expect(first.slice(0, 3).map((sample) => sample.data.length)).toEqual([2007, 407, 160]);
+    expect(first.slice(0, 5).map((sample) => sample.timestampUs)).toEqual([
+      0, 100_000, 33_333, 66_667, 166_667,
+    ]);
+    expect(first.map((sample) => sample.keyframe).indexOf(true, 1)).toBe(15);
+    expect(second[0]).toMatchObject({ keyframe: true, timestampUs: 1_000_000 });
+  });
+
+  it('starts from the segment that holds the time after a seek', async () => {
+    const requested: string[] = [];
+    const source = await DashSource.open(
+      'https://media.test/show/manifest.mpd',
+      dashFixtureFetcher(requested),
+    );
+    source.seek(1_400_000);
+    const samples = await source.read();
+    expect(requested.at(-1)).toBe('0-2.m4s');
+    expect(samples[0]?.timestampUs).toBe(1_000_000);
   });
 });
 
