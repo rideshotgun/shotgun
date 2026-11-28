@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shotgun probe</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Shotgun probe</h1>
+      <p>
+        What this browser can play. Leave it open and shift into Drive to watch the live monitor.
+      </p>
+    </header>
+    <main>
+      <section aria-labelledby="monitor-title">
+        <h2 id="monitor-title">Live monitor</h2>
+        <div id="monitor"></div>
+      </section>
+      <section aria-labelledby="results-title">
+        <h2 id="results-title">Capabilities</h2>
+        <div id="results"><p class="muted">Running checks…</p></div>
+      </section>
+      <section aria-labelledby="raw-title">
+        <h2 id="raw-title">Raw report</h2>
+        <pre id="raw"></pre>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
