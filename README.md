@@ -14,6 +14,8 @@ Early. What exists today:
   your own machine, with no cable and no DevTools.
 - `@rideshotgun/tesla` – utilities for pages running in the car: tell Park from Drive, recognise a Tesla's
   browser, and check which codecs it decodes.
+- `@rideshotgun/video` – `<shotgun-video>`, used like `<video>`, which decodes with WebCodecs and draws to a
+  canvas. Picture only so far: MP4 files, no sound yet.
 - `apps/probe` – a page you open in the car's browser to see exactly what it supports (WebCodecs codecs,
   Media Source, WebGL, WebTransport, frame pacing) and whether a native `<video>` freezes while the canvas
   keeps running.

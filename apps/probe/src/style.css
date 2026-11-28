@@ -165,3 +165,47 @@ button {
 .drive-state[data-state='driving'] {
   color: #fdd663;
 }
+
+.players {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.player {
+  margin: 0;
+}
+
+.player figcaption {
+  margin-bottom: 6px;
+  color: #9aa0a6;
+}
+
+.player shotgun-video,
+.player video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.controls {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.controls button {
+  min-height: 56px;
+  padding: 0 24px;
+  border: 1px solid #3c4043;
+  border-radius: 8px;
+  background: #1c2024;
+  color: inherit;
+  font: inherit;
+  font-size: 20px;
+}
+
+a {
+  color: #8ab4f8;
+}

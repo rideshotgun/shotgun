@@ -65,7 +65,12 @@ export default defineConfig(
     },
   },
   {
-    files: ['apps/probe/**/*.ts', 'packages/remote/**/*.ts', 'packages/tesla/**/*.ts'],
+    files: [
+      'apps/probe/**/*.ts',
+      'packages/remote/**/*.ts',
+      'packages/tesla/**/*.ts',
+      'packages/video/**/*.ts',
+    ],
     languageOptions: { globals: globals.browser },
   },
 );

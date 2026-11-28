@@ -18,8 +18,8 @@ car's browser no matter what the browser allows.
 | `@rideshotgun/core`     | Plugin contracts only: interfaces, error types, type guards. No runtime dependencies. |
 | `@rideshotgun/remote`   | Remote console for the car's browser: logs, commands, events over a relay.            |
 | `@rideshotgun/tesla`    | Car-browser utilities: Park/Drive detection, Tesla detection, codec checks.           |
+| `@rideshotgun/video`    | `<shotgun-video>`: MP4 reader, WebCodecs decode, canvas drawing, media clock.         |
 | `@rideshotgun/server`   | NestJS. Loads plugins, resolves items, runs the remux pipeline. _(next)_              |
-| `@rideshotgun/player`   | Browser renderer chain, fMP4 demuxer, audio-master clock. _(next)_                    |
 | `@rideshotgun/plugin-*` | First-party source plugins. _(next)_                                                  |
 | `apps/probe`            | One page you open in the car that reports what its browser can actually do.           |
 
@@ -34,11 +34,11 @@ car's browser no matter what the browser allows.
   name (`@rideshotgun/plugin-*`, `shotgun-plugin-*`).
 - **Adapter** – one pipeline adapter per `StreamDescriptor` kind (HLS, DASH, progressive, split
   audio/video). Supporting a new kind of stream means writing an adapter, never touching the player.
-- **Chain of Responsibility** – the player tries renderers in order and falls through on failure or
-  freeze:
-  1. Native `<video>` + Media Source Extensions (cheapest; works parked).
-  2. WebCodecs `VideoDecoder` → 2D canvas (`desynchronized: true`), audio through `AudioDecoder` → Web
-     Audio. Takes over when a watchdog sees the native element freeze.
+- **Chain of Responsibility** – `<shotgun-video>` offers the file to each playback engine in turn and uses
+  the first that can play it:
+  1. WebCodecs `VideoDecoder` → 2D canvas (`desynchronized: true`). First, because it is the one that keeps
+     playing in Drive.
+  2. Native `<video>`, for files the first engine cannot read or decode.
 - **Observer** – the player emits state, stats and stall events; UI and the remote-debug channel subscribe.
 
 ## The clock

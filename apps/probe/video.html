@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shotgun video</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Shotgun video</h1>
+      <p>
+        The same file twice: on the left through <code>&lt;shotgun-video&gt;</code>, on the right
+        through the browser's own <code>&lt;video&gt;</code>. <a href="./">Back to the probe</a>
+      </p>
+    </header>
+    <main>
+      <section>
+        <div id="drive-state"></div>
+        <div class="players">
+          <figure class="player">
+            <figcaption>&lt;shotgun-video&gt;</figcaption>
+            <shotgun-video
+              id="shotgun"
+              src="clips/test-720p.mp4"
+              autoplay
+              loop
+              muted
+            ></shotgun-video>
+            <div class="rate" id="shotgun-stats">Loading…</div>
+          </figure>
+          <figure class="player">
+            <figcaption>Native &lt;video&gt;</figcaption>
+            <video id="native" src="clips/test-720p.mp4" autoplay loop muted playsinline></video>
+            <div class="rate" id="native-stats">Loading…</div>
+          </figure>
+        </div>
+        <div class="controls">
+          <button id="toggle" type="button">Pause</button>
+          <button id="restart" type="button">Restart</button>
+          <button id="skip" type="button">Jump to 8 s</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/video-demo.ts"></script>
+  </body>
+</html>

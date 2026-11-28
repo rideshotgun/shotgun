@@ -11,7 +11,7 @@ export default defineConfig({
     target: 'es2022',
     sourcemap: true,
     rollupOptions: {
-      input: { index: 'index.html', console: 'console.html' },
+      input: { index: 'index.html', console: 'console.html', video: 'video.html' },
     },
   },
 });

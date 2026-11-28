@@ -1,5 +1,5 @@
 const CHECK_INTERVAL_MS = 20_000;
-const BUNDLE_PATTERN = /assets\/index-[\w-]+\.js/;
+const BUNDLE_PATTERN = /assets\/\w+-[\w-]+\.js/;
 
 /** Reloads the page when a newer build has been deployed, so a remote session picks up changes by itself. */
 export function watchForNewBuild(): void {
@@ -12,6 +12,7 @@ export function watchForNewBuild(): void {
   }, CHECK_INTERVAL_MS);
 }
 
+/** The built script this page is running, e.g. `assets/index-abc123.js`. */
 export function currentBundle(): string | undefined {
   for (const script of document.scripts) {
     const match = BUNDLE_PATTERN.exec(script.src);
@@ -24,9 +25,10 @@ export function currentBundle(): string | undefined {
 
 async function reloadIfChanged(current: string): Promise<void> {
   try {
-    const response = await fetch(`./?t=${Date.now()}`, { cache: 'no-store' });
-    const deployed = BUNDLE_PATTERN.exec(await response.text())?.[0];
-    if (deployed && deployed !== current) {
+    const response = await fetch(`${location.pathname}?t=${Date.now()}`, { cache: 'no-store' });
+    const html = await response.text();
+    // Only when the page is really there and no longer mentions the script we are running.
+    if (response.ok && BUNDLE_PATTERN.test(html) && !html.includes(current)) {
       location.reload();
     }
   } catch {

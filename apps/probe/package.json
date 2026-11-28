@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@rideshotgun/remote": "workspace:*",
-    "@rideshotgun/tesla": "workspace:*"
+    "@rideshotgun/tesla": "workspace:*",
+    "@rideshotgun/video": "workspace:*"
   }
 }
