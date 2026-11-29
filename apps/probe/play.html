@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shotgun</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="theater">
+    <main>
+      <shotgun-video id="shotgun"></shotgun-video>
+      <div class="transport">
+        <button id="toggle" type="button">Play</button>
+        <button id="back" type="button" aria-label="Back 30 seconds">−30</button>
+        <input id="seek" type="range" aria-label="Position" value="0" disabled />
+        <button id="forward" type="button" aria-label="Forward 30 seconds">+30</button>
+        <span id="time" class="clock">–:–– / –:––</span>
+        <button id="sound" type="button">Sound off</button>
+      </div>
+      <p id="status" class="muted">Nothing to play yet.</p>
+    </main>
+    <script type="module" src="/src/play.ts"></script>
+  </body>
+</html>

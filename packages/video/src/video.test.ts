@@ -12,6 +12,7 @@ import { WallClock } from './clock/media-clock.js';
 import { SteadyTime } from './clock/steady-time.js';
 import { CadenceMeter } from './engine/cadence-meter.js';
 import { heardPositionS } from './engine/heard-position.js';
+import { RecoveryBudget } from './engine/recovery-budget.js';
 import { FrameQueue } from './engine/frame-queue.js';
 import type { TimedFrame } from './engine/frame-queue.js';
 import { VideoError } from './errors.js';
@@ -379,6 +380,16 @@ describe('SteadyTime', () => {
     expect(steady.sample(5_400_000, 1000)).toBe(5_400_000);
     steady.reset();
     expect(steady.sample(5_450_000, 1010)).toBe(5_450_000);
+  });
+});
+
+describe('RecoveryBudget', () => {
+  it('allows a few attempts in a window and more once the window has passed', () => {
+    const budget = new RecoveryBudget(2, 1000);
+    expect(budget.spend(0)).toBe(true);
+    expect(budget.spend(100)).toBe(true);
+    expect(budget.spend(200)).toBe(false);
+    expect(budget.spend(1050)).toBe(true);
   });
 });
 

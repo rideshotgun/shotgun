@@ -3,6 +3,7 @@ export { DEFAULT_ENGINES, openEngine } from './engine/open-engine.js';
 export type { OpenedEngine, SkippedEngine } from './engine/open-engine.js';
 export { NativeEngine } from './engine/native-engine.js';
 export { WebCodecsEngine } from './engine/webcodecs-engine.js';
+export { RecoveryBudget } from './engine/recovery-budget.js';
 export type {
   EngineEventName,
   EngineFactory,

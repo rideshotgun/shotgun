@@ -1,19 +1,15 @@
-import { realDebridOpener } from '@rideshotgun/real-debrid';
 import { DriveStateMonitor } from '@rideshotgun/tesla';
 import type { DriveState } from '@rideshotgun/tesla';
-import { DEFAULT_MEDIA_OPENERS, NativeEngine, openWith, WebCodecsEngine } from '@rideshotgun/video';
-import type { CadenceReport, EngineFactory, PlaybackStats } from '@rideshotgun/video';
+import type { PlaybackStats } from '@rideshotgun/video';
 import { ShotgunVideoElement } from '@rideshotgun/video/define';
+import { measureCadence, readCadenceRequest } from './player/cadence.js';
+import { PLAYER_ENGINES } from './player/engines.js';
 import { resumeRemoteSession } from './remote/resume-session.js';
 import { DriveStateView } from './ui/drive-state-view.js';
 import { requireElement } from './ui/elements.js';
 
 const STATS_INTERVAL_MS = 500;
 const SKIP_TO_SECONDS = 8;
-/** How long playback is left to settle after sound is switched before it is measured. */
-const SETTLE_MS = 2000;
-const DEFAULT_MEASURE_SECONDS = 10;
-const MAX_MEASURE_SECONDS = 120;
 
 interface ShotgunReport {
   readonly engine: string | undefined;
@@ -38,28 +34,6 @@ interface PlayerReport {
   readonly native: NativeReport;
 }
 
-/** The usual engines, with the WebCodecs one taught to open Real-Debrid streams. */
-const OPEN_MEDIA = openWith([realDebridOpener, ...DEFAULT_MEDIA_OPENERS]);
-const ENGINES: readonly EngineFactory[] = [
-  (src) => new WebCodecsEngine(src, OPEN_MEDIA),
-  (src) => new NativeEngine(src),
-];
-
-/** What the `cadence` command is asked to do. */
-interface CadenceRequest {
-  readonly seconds: number;
-  readonly sound: boolean;
-}
-
-/** What the `cadence` event carries back. */
-interface CadenceResult {
-  readonly asked: CadenceRequest;
-  readonly driveState: DriveState;
-  readonly sound: string;
-  readonly currentTime: number;
-  readonly cadence: CadenceReport | undefined;
-}
-
 /** The demo page: both players side by side, with numbers a remote helper can read. */
 class VideoDemo {
   private readonly shotgun = requireElement('shotgun', ShotgunVideoElement);
@@ -71,7 +45,7 @@ class VideoDemo {
   private readonly driveState = new DriveStateMonitor();
 
   public async start(): Promise<void> {
-    this.shotgun.engines = ENGINES;
+    this.shotgun.engines = PLAYER_ENGINES;
     const remote = resumeRemoteSession();
     remote?.handle('seek', (args) => {
       if (typeof args !== 'number' || !Number.isFinite(args)) {
@@ -91,8 +65,8 @@ class VideoDemo {
     // Measuring takes a while and connections drop, so the answer comes back as an event.
     remote?.handle('cadence', (args) => {
       const request = readCadenceRequest(args);
-      void this.measureCadence(request).then((result) => {
-        remote.emit('cadence', result);
+      void measureCadence(this.shotgun, request).then((result) => {
+        remote.emit('cadence', { ...result, driveState: this.driveState.state });
       });
       return `measuring for ${String(request.seconds)} s, sound ${request.sound ? 'on' : 'off'}`;
     });
@@ -155,22 +129,6 @@ class VideoDemo {
     };
   }
 
-  /** Plays for a while with sound on or off and says how evenly it ran. */
-  private async measureCadence(request: CadenceRequest): Promise<CadenceResult> {
-    this.shotgun.muted = !request.sound;
-    await this.shotgun.play().catch(() => undefined);
-    await delay(SETTLE_MS);
-    this.shotgun.takeCadence();
-    await delay(request.seconds * 1000);
-    return {
-      asked: request,
-      driveState: this.driveState.state,
-      sound: this.shotgun.stats?.sound ?? 'unknown',
-      currentTime: round(this.shotgun.currentTime),
-      cadence: this.shotgun.takeCadence(),
-    };
-  }
-
   private load(url: string): void {
     this.shotgun.src = url;
     this.native.src = url;
@@ -209,21 +167,6 @@ class VideoDemo {
 
 function round(value: number): number {
   return Math.round(value * 100) / 100;
-}
-
-async function delay(ms: number): Promise<void> {
-  await new Promise<void>((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
-}
-
-function readCadenceRequest(args: unknown): CadenceRequest {
-  const given = typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {};
-  const seconds = typeof given.seconds === 'number' ? given.seconds : DEFAULT_MEASURE_SECONDS;
-  return {
-    seconds: Math.min(Math.max(seconds, 1), MAX_MEASURE_SECONDS),
-    sound: given.sound === true,
-  };
 }
 
 new VideoDemo().start().catch((error: unknown) => {

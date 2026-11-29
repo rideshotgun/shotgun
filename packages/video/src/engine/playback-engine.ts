@@ -30,6 +30,8 @@ export interface PlaybackStats {
   readonly dropped: number;
   /** Times playback had to stop and wait for data. */
   readonly stalls: number;
+  /** Times playback started the source again by itself after the network let it down. */
+  readonly recoveries: number;
   /** `playing`: sound is on and keeping time. `muted`: there is sound, switched off. `none`: no sound track this engine can play. */
   readonly sound: 'playing' | 'muted' | 'none';
 }

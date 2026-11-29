@@ -102,6 +102,7 @@ export class NativeEngine implements PlaybackEngine {
       painted: quality.totalVideoFrames - quality.droppedVideoFrames,
       dropped: quality.droppedVideoFrames,
       stalls: 0,
+      recoveries: 0,
       sound: this.view.muted ? 'muted' : 'playing',
     };
   }

@@ -9,6 +9,7 @@ import { CadenceMeter } from './cadence-meter.js';
 import type { CadenceReport } from './cadence-meter.js';
 import { EngineEvents } from './engine-events.js';
 import { FrameQueue } from './frame-queue.js';
+import { RecoveryBudget } from './recovery-budget.js';
 import type { EngineListener, PlaybackEngine, PlaybackStats } from './playback-engine.js';
 import { SampleBuffer } from './sample-buffer.js';
 
@@ -26,6 +27,8 @@ const STALL_AFTER_US = 150_000;
 const TIME_UPDATE_MS = 250;
 /** A gap this long between paints means the page was hidden: do not rush to catch up afterwards. */
 const MAX_PAINT_GAP_MS = 500;
+/** Wanting to play and getting nowhere for this long means the source has gone quiet: start it again. */
+const NO_PROGRESS_MS = 30_000;
 /** What a draw turn is assumed to last until a few have been timed: a 60 Hz screen. */
 const USUAL_TURN_MS = 1000 / 60;
 /** How much each new draw turn counts towards the running average of how long they last. */
@@ -46,6 +49,7 @@ export class WebCodecsEngine implements PlaybackEngine {
   private readonly frames = new FrameQueue<VideoFrame>();
   private readonly timer = new WallClock();
   private readonly cadence = new CadenceMeter();
+  private readonly recovery = new RecoveryBudget();
   private readonly context: CanvasRenderingContext2D;
   /** Whatever is keeping time right now: the sound, or the timer when muted or silent. */
   private clock: MediaClock = this.timer;
@@ -78,6 +82,9 @@ export class WebCodecsEngine implements PlaybackEngine {
   private decodedCount = 0;
   private paintedCount = 0;
   private stallCount = 0;
+  private recoveryCount = 0;
+  /** When playback last got somewhere: the clock ran, or a frame was drawn. */
+  private lastProgressMs = 0;
 
   constructor(
     private readonly src: string,
@@ -143,6 +150,7 @@ export class WebCodecsEngine implements PlaybackEngine {
       painted: this.paintedCount,
       dropped: this.frames.dropped,
       stalls: this.stallCount,
+      recoveries: this.recoveryCount,
       sound: this.sound ? (this.clock === this.sound ? 'playing' : 'muted') : 'none',
     };
   }
@@ -171,7 +179,7 @@ export class WebCodecsEngine implements PlaybackEngine {
       throw new VideoError('unsupported', `This browser cannot decode ${format.codec}`);
     }
     const report = (error: VideoError): void => {
-      this.fail(error);
+      this.recoverOrFail(error);
     };
     this.media = media;
     this.config = config;
@@ -204,6 +212,7 @@ export class WebCodecsEngine implements PlaybackEngine {
     }
     if (!this.wantsToPlay) {
       this.wantsToPlay = true;
+      this.lastProgressMs = performance.now();
       this.events.emit('play');
     }
   }
@@ -235,6 +244,7 @@ export class WebCodecsEngine implements PlaybackEngine {
     this.dropBeforeUs = targetUs;
     this.needsPaint = true;
     this.seeking = true;
+    this.lastProgressMs = performance.now();
     // The clock stays stopped until the picture at the new position is ready.
     this.clock.stop();
     this.timer.seek(targetUs);
@@ -310,6 +320,7 @@ export class WebCodecsEngine implements PlaybackEngine {
     if (sinceLastMs > 0 && sinceLastMs < MAX_PAINT_GAP_MS) {
       this.turnMs += (sinceLastMs - this.turnMs) * TURN_WEIGHT;
     }
+    this.watchProgress(sinceLastMs);
     this.lastTickMs = nowMs;
     this.feedDecoder();
     if (this.clock === this.sound) {
@@ -326,6 +337,37 @@ export class WebCodecsEngine implements PlaybackEngine {
       this.events.emit('timeupdate');
     }
   };
+
+  /**
+   * Notices when playback is wanted but nothing has moved for a long time. A stream that is made on
+   * demand can simply stop sending without ever answering with an error.
+   */
+  private watchProgress(sinceLastTurnMs: number): void {
+    const nowMs = performance.now();
+    const waiting = this.wantsToPlay && !this.hasEnded && !this.clock.running;
+    // A long gap between turns means the page was hidden, which says nothing about the source.
+    if (!waiting || sinceLastTurnMs >= MAX_PAINT_GAP_MS) {
+      this.lastProgressMs = nowMs;
+      return;
+    }
+    if (nowMs - this.lastProgressMs > NO_PROGRESS_MS) {
+      this.recoverOrFail(new VideoError('network', 'The stream stopped sending'));
+    }
+  }
+
+  /**
+   * The network let playback down: a piece was refused, or nothing came at all. Seeking to where
+   * playback already is makes every part ask again from there, and a source that can only start
+   * over starts over from there. Only when that keeps happening is the error reported.
+   */
+  private recoverOrFail(error: VideoError): void {
+    if (error.code !== 'network' || !this.recovery.spend(performance.now())) {
+      this.fail(error);
+      return;
+    }
+    this.recoveryCount += 1;
+    this.seek(this.clock.timeUs / MICROSECONDS);
+  }
 
   /** Keeps compressed frames flowing: network → buffer → decoder, never more than needed. */
   private feedDecoder(): void {
@@ -418,6 +460,7 @@ export class WebCodecsEngine implements PlaybackEngine {
     }
     this.context.drawImage(frame, 0, 0, this.view.width, this.view.height);
     this.cadence.painted(performance.now());
+    this.lastProgressMs = performance.now();
     this.paintedUntilUs = frame.timestamp + (frame.duration ?? 0);
     this.paintedCount += 1;
     frame.close();
