@@ -20,6 +20,14 @@ export class Prefetcher {
     this.started.set(url, download);
   }
 
+  /**
+   * Waits for the download `prefetch` started for `url` to finish, without taking it: it stays for
+   * whoever fetches it. Resolves at once when no such download is under way, and whatever its outcome.
+   */
+  public async peek(url: string): Promise<void> {
+    await this.started.get(url)?.catch(() => undefined);
+  }
+
   /** Fetches `url`, or hands over the download `prefetch` already started for it. */
   public readonly fetch: BytesFetcher = async (url) => {
     const download = this.started.get(url);

@@ -177,7 +177,7 @@ describe('DashMedia', () => {
 
   it('reads the formats from the setup segments and frames from the numbered ones', async () => {
     const requested: string[] = [];
-    const media = await DashMedia.open(MANIFEST, dashFixtureFetcher(requested));
+    const media = await DashMedia.open(MANIFEST, { fetcher: dashFixtureFetcher(requested) });
     expect(media.durationUs).toBe(2_000_000);
     expect(media.video.format).toMatchObject({ codec: 'avc1.64000a', width: 96, height: 64 });
     expect(media.audio?.format).toMatchObject({
@@ -203,8 +203,39 @@ describe('DashMedia', () => {
     expect(second[0]).toMatchObject({ keyframe: true, timestampUs: 1_000_000 });
   });
 
+  it('opens again from an earlier setup without fetching the setup segments', async () => {
+    const first = await DashMedia.open(MANIFEST, { fetcher: dashFixtureFetcher([]) });
+    const requested: string[] = [];
+    const again = await DashMedia.open(MANIFEST, {
+      fetcher: dashFixtureFetcher(requested),
+      setup: first.setup,
+    });
+    expect(requested.sort()).toEqual(['0-1.m4s', '1-1.m4s', 'manifest.mpd']);
+    expect(again.video.format).toEqual(first.video.format);
+    expect(await again.video.read()).toHaveLength(30);
+  });
+
+  it('asks again for a setup segment that hangs once its media has arrived', async () => {
+    const requested: string[] = [];
+    const fixtures = dashFixtureFetcher(requested);
+    let hung = false;
+    const media = await DashMedia.open(MANIFEST, {
+      fetcher: async (url) => {
+        if (url.endsWith('/0-0.m4s') && !hung) {
+          hung = true;
+          requested.push('0-0.m4s (hangs)');
+          return await new Promise<Uint8Array>(() => undefined);
+        }
+        return await fixtures(url);
+      },
+    });
+    expect(requested).toContain('0-0.m4s (hangs)');
+    expect(requested).toContain('0-0.m4s');
+    expect(media.video.format).toMatchObject({ width: 96, height: 64 });
+  });
+
   it('reads the sound track the same way', async () => {
-    const media = await DashMedia.open(MANIFEST, dashFixtureFetcher([]));
+    const media = await DashMedia.open(MANIFEST, { fetcher: dashFixtureFetcher([]) });
     const blocks = [];
     for (let batch = await media.audio?.read(); batch && batch.length > 0;) {
       blocks.push(...batch);
@@ -221,7 +252,7 @@ describe('DashMedia', () => {
 
   it('starts every track from the segment that holds the time after a seek', async () => {
     const requested: string[] = [];
-    const media = await DashMedia.open(MANIFEST, dashFixtureFetcher(requested));
+    const media = await DashMedia.open(MANIFEST, { fetcher: dashFixtureFetcher(requested) });
     media.seek(1_400_000);
     const video = await media.video.read();
     const audio = await media.audio?.read();

@@ -23,6 +23,7 @@ export type { AudioTrack, Movie, Track, VideoTrack } from './mp4/movie.js';
 export { SampleTable } from './mp4/sample-table.js';
 export type { MediaClock } from './clock/media-clock.js';
 export { DashMedia } from './source/dash-media.js';
+export type { DashOpenOptions, DashSetup } from './source/dash-media.js';
 export { openMedia } from './source/open-media.js';
 export {
   dashOpener,
